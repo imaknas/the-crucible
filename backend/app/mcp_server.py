@@ -24,6 +24,9 @@ import inspect
 import logging
 import os
 import sys
+from contextlib import asynccontextmanager
+
+import anyio
 from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
 
@@ -35,6 +38,7 @@ from app.core.database import ThreadDocumentStore
 from app.core.schema import is_summary_message, summary_text
 from app.registry import display_name, family_of
 from app.services import arena as arena_svc
+from app.services.jobs import Jobs
 from app.services.referee import default_synthesizer
 from app.services import debate as debate_svc
 from app.services import history
@@ -43,7 +47,22 @@ from app.services.context import ContextSettings
 from app.services.uploads import read_documents
 from app.utils.helpers import extract_text
 
-mcp = FastMCP("The Crucible")
+@asynccontextmanager
+async def _lifespan(_server):
+    """The server's jobs end with it: cancel what still runs, letting each
+    settle what it stored (a debate is left interrupted)."""
+    try:
+        yield {}
+    finally:
+        logging.getLogger(__name__).info("[MCP] shutting down; cancelling %d running job(s)",
+                                         sum(1 for j in JOBS.list() if j["status"] == "running"))
+        # Shutdown runs inside a cancelled scope: shielded, the jobs get to
+        # settle what they stored instead of being cut off mid-cleanup.
+        with anyio.CancelScope(shield=True):
+            await JOBS.close()
+
+
+mcp = FastMCP("The Crucible", lifespan=_lifespan)
 
 
 def _quiet(fn):
@@ -1418,6 +1437,109 @@ async def get_thread_status(thread_id: str) -> Dict[str, Any]:
     }
 
 
+# ─── Jobs: start now, collect later ──────────────────────────────
+
+# The tools a job may run: the long ones. A job runs the tool's own body,
+# so it answers and fails exactly as the tool does.
+JOBS = Jobs({fn.__name__: fn for fn in (
+    invoke_arena, synthesize_answers, list_answer_components, review_answers, check_issues, run_debate,
+    continue_debate, redirect_debate, synthesize_debate, replay_case, summarize_subtree,
+)})
+# job_status waits at most this long: a platform may forward one call at a
+# time, and a waiting status call would hold the others.
+MAX_WAIT_S = 60
+
+
+@mcp.tool()
+@_quiet
+async def start_job(tool: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Start a long tool call as a job and return at once: {job_id, tool,
+    status: "running", elapsed_s, error, thread_id, session_id}. Read it
+    with job_status and job_result. Jobs run side by side, so start several
+    (e.g. one invoke_arena per review angle) and collect them, instead of
+    waiting minutes on each call in turn. A job runs the tool exactly as
+    calling it would, with the same arguments and result. It lives in this
+    server process: if your session ends, running jobs are cancelled (what
+    they wrote stays in their thread or debate). The tools a job runs:
+    invoke_arena, synthesize_answers, list_answer_components, review_answers,
+    check_issues, run_debate, continue_debate, redirect_debate,
+    synthesize_debate, replay_case, summarize_subtree.
+
+    Args:
+        tool: The tool to run, e.g. "invoke_arena".
+        arguments: That tool's arguments, as you would pass them to it.
+    """
+    try:
+        return JOBS.start(tool, arguments)
+    except ValueError as e:
+        raise _tool_error(e)
+
+
+@mcp.tool()
+@_quiet
+async def job_status(job_id: str, wait_seconds: float = 0) -> Dict[str, Any]:
+    """A job's status: {job_id, tool, status: running | done | failed |
+    cancelled, elapsed_s, error, thread_id, session_id}. Never the result
+    itself: job_result returns that once the status is done.
+
+    Args:
+        job_id: From start_job.
+        wait_seconds: Wait up to this long (at most 60) for the job to finish before answering. Default: answer at once.
+    """
+    try:
+        state = await JOBS.wait(job_id, min(max(wait_seconds, 0), MAX_WAIT_S))
+    except ValueError as e:
+        raise _tool_error(e)
+    return state.view()
+
+
+@mcp.tool()
+@_quiet
+async def job_result(job_id: str) -> Dict[str, Any]:
+    """A finished job's result: {job_id, tool, status, elapsed_s, error,
+    result}, where result is what the tool returns (e.g. invoke_arena's
+    {thread_id, answers, synthesis, warnings, …}). Raises while the job
+    still runs (job_status says when it is done), and when it failed or was
+    cancelled, with why.
+
+    Args:
+        job_id: From start_job.
+    """
+    try:
+        state = JOBS.get(job_id)
+    except ValueError as e:
+        raise _tool_error(e)
+    if state.status == "running":
+        raise ToolError(f"Job {job_id} is still running ({state.view()['elapsed_s']} s); ask job_status.")
+    if state.status != "done":
+        raise ToolError(f"Job {job_id} {state.status}: {state.error}")
+    return {**state.view(), "result": state.result}
+
+
+@mcp.tool()
+@_quiet
+async def cancel_job(job_id: str) -> Dict[str, Any]:
+    """Stop a running job and wait for it to settle; returns its status.
+    What it already wrote stays (a debate is left interrupted, and
+    continue_debate resumes it).
+
+    Args:
+        job_id: From start_job.
+    """
+    try:
+        return (await JOBS.cancel(job_id)).view()
+    except ValueError as e:
+        raise _tool_error(e)
+
+
+@mcp.tool()
+@_quiet
+def list_jobs() -> Dict[str, Any]:
+    """This server's jobs, newest first: {jobs: [{job_id, tool, status,
+    elapsed_s, error, thread_id, session_id}]}."""
+    return {"jobs": JOBS.list()}
+
+
 if __name__ == "__main__":
     from dotenv import load_dotenv
 
@@ -1435,4 +1557,19 @@ if __name__ == "__main__":
     # Which project this server answers, recorded with every call it makes
     # (and required before any model call when CRUCIBLE_REQUIRE_CALLER is set).
     enter_caller(os.environ)
+    # A client stops its server by closing stdin, then SIGTERM, then SIGKILL,
+    # a couple of seconds apart: a debate still running may not settle in
+    # that time. On the way out (SIGTERM included), mark what this process
+    # still holds as interrupted, so it isn't left "running" for good.
+    import atexit
+    import signal
+
+    def _terminated(*_):
+        # Settle first: shutting the event loop down waits for model calls
+        # still on worker threads, and SIGKILL follows soon.
+        debate_svc.settle_held_claims()
+        sys.exit(0)
+
+    atexit.register(debate_svc.settle_held_claims)
+    signal.signal(signal.SIGTERM, _terminated)
     mcp.run()

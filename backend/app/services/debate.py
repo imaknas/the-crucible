@@ -422,6 +422,29 @@ class _Claim:
         self.finished = True
 
 
+# The sessions this process holds a claim on, so a process that is ending
+# before its runs could settle (an MCP server its client stopped) can
+# settle them on the way out: settle_held_claims.
+_HELD: dict[str, "_Claim"] = {}
+
+
+def _settled_status(claim: "_Claim") -> str:
+    return "interrupted" if claim.started else (claim.prior_status or "pending")
+
+
+def settle_held_claims() -> list[str]:
+    """Mark every session this process still holds as its run would have
+    settled it (interrupted once rounds started). Blocking, for an
+    entry point's exit hook; returns the sessions it settled."""
+    settled = []
+    for session_id, claim in list(_HELD.items()):
+        if not claim.finished:
+            db.update_debate_session(session_id, status=_settled_status(claim))
+            settled.append(session_id)
+        _HELD.pop(session_id, None)
+    return settled
+
+
 class _claimed:
     """Claim a session for one run and settle its status when the run ends:
     completed, interrupted if rounds started but didn't finish (a stop, a
@@ -449,15 +472,17 @@ class _claimed:
             claim.prior_status = None
             return claim
         claim.session = {**session, "status": "running"}
+        _HELD[claim.session_id] = claim
         return claim
 
     async def __aexit__(self, *exc) -> None:
         claim = self.claim
         if claim.session is None or claim.finished:
+            _HELD.pop(claim.session_id, None)
             return
-        status = "interrupted" if claim.started else (claim.prior_status or "pending")
         # Shielded: this runs while the run is being cancelled.
-        await asyncio.shield(asyncio.to_thread(db.update_debate_session, claim.session_id, status=status))
+        await asyncio.shield(asyncio.to_thread(db.update_debate_session, claim.session_id, status=_settled_status(claim)))
+        _HELD.pop(claim.session_id, None)
 
 
 def _error(session_id: str, message: str) -> dict[str, Any]:
