@@ -2242,6 +2242,49 @@ def spend(
                   f"{' since ' + since if since else ''}. Component lists and branch summaries aren't stored, so aren't counted.[/dim]")
 
 
+@app.command("import-data")
+def import_data_cmd(
+    folder: str = typer.Argument(..., help="The old data folder: a checkout's backend/ (or another installation's state folder)."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Don't ask before copying."),
+    format_output: str = _opt_format(),
+):
+    """
+    [bold]📦 Import data[/bold] — Copy conversations, uploads and the search index from an old folder.
+
+    For a fresh installation (e.g. The Crucible installed as a brunna
+    service, which starts with its own empty data): copies the database,
+    the uploaded files and the search index from FOLDER into this
+    installation's data folder. Refused if this installation already has
+    data; never copies a .env. Stop the old copy's web UI first, so its
+    search index isn't being written while it is copied.
+    """
+    as_json = _check_format(format_output)
+    from rich.markup import escape as escape_text
+
+    from app.services.data_import import import_data, source_of
+
+    dest = current_storage()
+    source = source_of(folder)
+    if not yes and not as_json:
+        console.print(f"Copy [bold]{escape_text(os.path.dirname(source.db_path))}[/bold] → "
+                      f"[bold]{escape_text(os.path.dirname(dest.db_path))}[/bold]?")
+        if not typer.confirm("Import", default=False):
+            raise typer.Exit(1)
+    try:
+        copied = import_data(source, dest)
+    except ValueError as e:
+        _fail(str(e), as_json)
+        return
+    if as_json:
+        _emit_json({"from": os.path.dirname(source.db_path), "to": os.path.dirname(dest.db_path), **copied})
+        return
+    from app.cli_display import print_success
+
+    db_counts = copied["database"]
+    print_success(f"Imported {db_counts['threads']} conversations, {db_counts['debates']} debates, "
+                  f"{copied['uploads']} uploaded files{' and the search index' if copied['index'] else ''}.")
+
+
 @app.command()
 def keys(
     set_key: Optional[str] = typer.Option(
