@@ -40,6 +40,8 @@ AUTHOR_KEY = "crucible_author"
 # The project the run was made for (services/caller.py), a configurable
 # string like AUTHOR_KEY, so every checkpoint of the run carries it.
 CALLER_KEY = "crucible_caller"
+# Where that caller came from: "platform", "configured" or "web" (services/caller.py).
+CALLER_SOURCE_KEY = "crucible_caller_source"
 # Shared by every run of one turn (each model answering the same message), so
 # readers can group the replies to it even when they sit on different branches.
 TURN_ID_KEY = "crucible_turn_id"

@@ -119,6 +119,13 @@ def default_model_factory() -> ModelFactory:
     return ProviderModelFactory()
 
 
+def install_model_factory(factory: ModelFactory) -> None:
+    """Make `factory` the process default for good (an entry point's choice,
+    e.g. caller.CallerRequired around the default)."""
+    global _override
+    _override = factory
+
+
 @contextmanager
 def use_model_factory(factory: ModelFactory) -> Iterator[ModelFactory]:
     """Make `factory` the process default inside the block (tests, scripts)."""

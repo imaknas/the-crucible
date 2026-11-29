@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage
 from app.llm import use_model_factory
 from app.llm.fake import ScriptedModelFactory
 from app.services import arena, spend
-from app.services.caller import WEB_UI, caller_from_env, reset_caller, set_caller
+from app.services.caller import CONFIGURED, PLATFORM, WEB, WEB_UI, caller_from_env, required, reset_caller, set_caller
 from app.services.metrics import call_entry
 from tests.storage_helpers import point
 
@@ -28,20 +28,40 @@ def isolated(tmp_path, monkeypatch):
         yield
 
 
-def test_the_caller_is_what_the_environment_names_never_a_guess():
-    assert caller_from_env({"BRUNNA_CALLER": "notes-app", "CLAUDE_PROJECT_DIR": "/work/other"}) == "notes-app"
-    assert caller_from_env({"CLAUDE_PROJECT_DIR": "/work/notes-app"}) == "notes-app"
-    # A worktree session runs for its project, not for the worktree.
-    assert caller_from_env({"CLAUDE_PROJECT_DIR": "/work/notes-app/.claude/worktrees/fix-x"}) == "notes-app"
-    assert caller_from_env({}) is None and caller_from_env({"BRUNNA_CALLER": " "}) is None
+def test_the_caller_is_what_the_platform_or_the_settings_name_never_a_guess():
+    assert caller_from_env({"BRUNNA_CALLER": "notes-app", "CRUCIBLE_CALLER": "other"}) == ("notes-app", PLATFORM)
+    assert caller_from_env({"CRUCIBLE_CALLER": "notes-app"}) == ("notes-app", CONFIGURED)
+    # A tool-specific project folder is not a caller: it's a path any
+    # process can set, and absent wherever brunna starts the server.
+    assert caller_from_env({"CLAUDE_PROJECT_DIR": "/work/notes-app"}) == (None, None)
+    assert caller_from_env({"BRUNNA_CALLER": " "}) == (None, None)
+
+
+def test_model_calls_without_a_caller_are_refused_only_where_one_is_required():
+    from app.services.caller import CallerRequired, CallerUnknown
+
+    class Inner:
+        def chat(self, model_id, toggles=None, **kw):
+            return ("model", model_id, kw)
+
+    factory = CallerRequired(Inner())
+    with pytest.raises(CallerUnknown, match="CRUCIBLE_CALLER"):
+        factory.chat(GPT)
+    token = set_caller("notes-app", CONFIGURED)
+    try:
+        assert factory.chat(GPT, {}, effort="high") == ("model", GPT, {"effort": "high"})
+    finally:
+        reset_caller(token)
+    assert not required({}) and required({"CRUCIBLE_REQUIRE_CALLER": "1"})
 
 
 def test_a_stored_call_carries_the_caller_it_was_made_for():
     msg = AIMessage(content="x", usage_metadata=dict(USAGE))
     assert "caller" not in call_entry(msg, GPT, "summary")
-    token = set_caller("notes-app")
+    token = set_caller("notes-app", PLATFORM)
     try:
-        assert call_entry(msg, GPT, "summary")["caller"] == "notes-app"
+        entry = call_entry(msg, GPT, "summary")
+        assert (entry["caller"], entry["caller_source"]) == ("notes-app", PLATFORM)
     finally:
         reset_caller(token)
 
@@ -50,14 +70,14 @@ def test_a_stored_call_carries_the_caller_it_was_made_for():
 async def test_spend_adds_up_each_projects_replies_and_reviews():
     from app.mcp_server import mcp
 
-    token = set_caller("notes-app")
+    token = set_caller("notes-app", CONFIGURED)
     try:
         async with Client(mcp) as client:
             res = (await client.call_tool("invoke_arena", {"prompt": "Q?", "models": [GPT, CLAUDE], "synthesize": False})).data
             await client.call_tool("review_answers", {"thread_id": res["thread_id"]})
     finally:
         reset_caller(token)
-    token = set_caller(WEB_UI)
+    token = set_caller(WEB_UI, WEB)
     try:
         async with arena.open_graph() as g:
             await arena.collect(arena.run_arena(g, "Q?", "t-web", [GPT], {}))
@@ -68,9 +88,27 @@ async def test_spend_adds_up_each_projects_replies_and_reviews():
     rows = {r["key"]: r for r in spend.spend(calls)}
     # Two answers and two reviewers' calls for the project, one answer for the web UI.
     assert rows["notes-app"]["calls"] == 4 and rows[WEB_UI]["calls"] == 1
+    assert rows["notes-app"]["sources"] == [CONFIGURED] and rows[WEB_UI]["sources"] == [WEB]
     kinds = {c["kind"] for c in calls if c["caller"] == "notes-app"}
     assert kinds == {"reply", "peer review"}
     assert {r["key"] for r in spend.spend(calls, by="model")} == {GPT, CLAUDE}
     assert spend.spend(calls, since="2999-01-01") == []
     with pytest.raises(ValueError):
         spend.spend(calls, by="colour")
+
+
+@pytest.mark.asyncio
+async def test_a_process_that_requires_a_caller_answers_no_turn_without_one():
+    from app.llm import factory as factory_mod
+    from app.services.caller import enter_caller
+
+    previous = factory_mod.default_model_factory()
+    token = set_caller(None)
+    try:
+        enter_caller({"CRUCIBLE_REQUIRE_CALLER": "1"})
+        async with arena.open_graph() as g:
+            result = await arena.collect(arena.run_arena(g, "Q?", "t-refused", [GPT], {}))
+        assert "CRUCIBLE_CALLER" in result["answers"][GPT]["error"]
+    finally:
+        factory_mod.install_model_factory(previous)
+        reset_caller(token)

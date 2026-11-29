@@ -17,6 +17,8 @@ Settings are environment variables, read from `backend/.env` (copy [`.env.exampl
 | `DATABASE_PATH` | No | SQLite file for threads and checkpoints (default `backend/checkpoints.sqlite`) |
 | `UPLOAD_DIR` | No | Where uploaded files are kept (default `backend/uploads`) |
 | `CHROMA_DIR` | No | Vector store directory (default `backend/chroma_db`) |
+| `CRUCIBLE_CALLER` | No | For the CLI and the MCP server: the project they run for, recorded with every model call so `crucible spend` can sum cost by project. brunna's `BRUNNA_CALLER`, when set, comes first; otherwise calls are recorded as unknown |
+| `CRUCIBLE_REQUIRE_CALLER` | No | `1`: the CLI and the MCP server refuse to call a model when neither `BRUNNA_CALLER` nor `CRUCIBLE_CALLER` names the project (reading, listing and `crucible spend` still work). The web UI is never refused |
 | `CRUCIBLE_ALLOW_REMOTE_CONFIG` | No | Let non-loopback clients use the API-key endpoint. Docker Compose sets it, since it publishes on `127.0.0.1` only |
 
 \* Keys can also be set at runtime in **Control Panel → API Keys**, which writes them to `backend/.env`. That endpoint only accepts requests from the local machine.

@@ -27,7 +27,7 @@ from app.api.security import (
 )
 from app.core import database as db
 from app.core.storage import Storage, current_storage, has_storage, reset_storage, set_storage
-from app.services.caller import WEB_UI, reset_caller, set_caller
+from app.services.caller import WEB, WEB_UI, reset_caller, set_caller
 from app.patches import apply_langchain_patches
 from app.services.graph import workflow
 from app.services.live import LiveRuns
@@ -80,7 +80,7 @@ class StorageMiddleware:
             return
         token = set_storage(self.owner.state.storage)
         # Turns the web UI starts are the person's own (services/caller.py).
-        caller = set_caller(WEB_UI)
+        caller = set_caller(WEB_UI, WEB)
         try:
             await self.app(scope, receive, send)
         finally:

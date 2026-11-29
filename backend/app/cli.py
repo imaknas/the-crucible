@@ -63,11 +63,12 @@ def _main(
     # a program embedding it).
     if not has_storage():
         set_storage(Storage.from_env())
-    from app.services.caller import caller_from_env, current_caller, set_caller
+    from app.services.caller import current_caller, enter_caller
 
-    # Which project runs this command, recorded with every call it makes.
+    # Which project runs this command, recorded with every call it makes
+    # (and required before any model call when CRUCIBLE_REQUIRE_CALLER is set).
     if current_caller() is None:
-        set_caller(caller_from_env(os.environ))
+        enter_caller(os.environ)
 
 console = Console()
 
@@ -85,6 +86,11 @@ def _load_env():
 
     if path := env_file():
         load_dotenv(path)
+    from app.services.caller import current_caller, enter_caller
+
+    # backend/.env may set CRUCIBLE_CALLER or CRUCIBLE_REQUIRE_CALLER.
+    if current_caller() is None:
+        enter_caller(os.environ)
 
 
 def _gen_thread_id(prefix: str = "cli") -> str:
@@ -2226,7 +2232,11 @@ def spend(
         table.add_column(col, justify=justify)
     for r in rows:
         cost = f"${r['cost_usd']:,.4f}" + (f" + {r['unpriced']} unpriced" if r["unpriced"] else "")
-        table.add_row(Text(r["key"] or "(unknown)"), f"{r['calls']:,}", f"{r['input_tokens']:,}", f"{r['output_tokens']:,}", cost)
+        label = r["key"] or "(unknown)"
+        if by == "caller" and r["key"] and r["sources"] != ["platform"]:
+            # Named by whoever set the server up, not by the platform: weaker.
+            label += f" ({', '.join(s or 'unknown' for s in r['sources'])})"
+        table.add_row(Text(label), f"{r['calls']:,}", f"{r['input_tokens']:,}", f"{r['output_tokens']:,}", cost)
     console.print(table)
     console.print(f"[dim]Total ${sum(r['cost_usd'] for r in rows):,.4f}"
                   f"{' since ' + since if since else ''}. Component lists and branch summaries aren't stored, so aren't counted.[/dim]")

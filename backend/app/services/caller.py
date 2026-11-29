@@ -3,45 +3,88 @@ model call cost can be told apart by project (services/spend.py).
 
 The entry point resolves it once from its environment and sets it for the
 process, like its Storage (core/storage.py); runs record it with each call
-(chat.stream_turn stamps the run, metrics.call_entry each helper call).
-None when the process doesn't say: never guessed.
+(chat.stream_turn stamps the run, metrics.call_entry each stored call),
+with where it came from. None when nothing says: never guessed, and never
+taken from a tool's arguments (a model could write anything there).
 """
 
 from contextvars import ContextVar, Token
-from pathlib import PurePath
-from typing import Mapping, Optional
+from typing import Any, Mapping, Optional, Tuple
 
-# The web UI's own server: its turns are the person's, whatever folder the
-# server was started from.
+# Where a caller came from, most trustworthy first.
+PLATFORM = "platform"  # brunna's BRUNNA_CALLER, set by the platform that starts the process
+CONFIGURED = "configured"  # CRUCIBLE_CALLER, written by whoever set the server up in their client
+WEB = "web"  # the web UI's own server: its turns are the person's
+
+# The web UI's caller, whatever folder its server was started from.
 WEB_UI = "web UI"
 
-_current: ContextVar[Optional[str]] = ContextVar("crucible_caller", default=None)
+_current: ContextVar[Tuple[Optional[str], Optional[str]]] = ContextVar("crucible_caller", default=(None, None))
 
 
-def caller_from_env(env: Mapping[str, str]) -> Optional[str]:
-    """The calling project as the environment names it: brunna's
-    ``BRUNNA_CALLER`` (set for the MCP servers it starts), else the folder
-    name of Claude Code's ``CLAUDE_PROJECT_DIR`` (a worktree's
-    ``<project>/.claude/worktrees/<name>`` counts as its project), else None."""
-    if name := (env.get("BRUNNA_CALLER") or "").strip():
-        return name
-    folder = (env.get("CLAUDE_PROJECT_DIR") or "").strip()
-    if not folder:
-        return None
-    parts = PurePath(folder).parts
-    for i in range(len(parts) - 2):
-        if parts[i] == ".claude" and parts[i + 1] == "worktrees" and i > 0:
-            return parts[i - 1]
-    return parts[-1] if parts else None
+def caller_from_env(env: Mapping[str, str]) -> Tuple[Optional[str], Optional[str]]:
+    """(caller, source): brunna's ``BRUNNA_CALLER`` (source "platform"),
+    else ``CRUCIBLE_CALLER`` from the MCP client's server settings
+    ("configured"), else (None, None)."""
+    for name, source in (("BRUNNA_CALLER", PLATFORM), ("CRUCIBLE_CALLER", CONFIGURED)):
+        if value := (env.get(name) or "").strip():
+            return value, source
+    return None, None
 
 
 def current_caller() -> Optional[str]:
-    return _current.get()
+    return _current.get()[0]
 
 
-def set_caller(caller: Optional[str]) -> Token:
-    return _current.set(caller)
+def current_caller_source() -> Optional[str]:
+    return _current.get()[1]
+
+
+def set_caller(caller: Optional[str], source: Optional[str] = None) -> Token:
+    return _current.set((caller, source if caller else None))
 
 
 def reset_caller(token: Token) -> None:
     _current.reset(token)
+
+
+class CallerUnknown(ValueError):
+    """A model call with no caller, where the process requires one."""
+
+
+REQUIRED_MESSAGE = (
+    "This server calls models only for a known project (CRUCIBLE_REQUIRE_CALLER is set), and nothing says "
+    "which project this is. Use The Crucible through brunna (its tools are the-crucible__<tool>), or add "
+    "\"CRUCIBLE_CALLER\": \"<your project>\" to this server's env in your MCP client's settings."
+)
+
+
+class CallerRequired:
+    """A ModelFactory that refuses to build a model while no caller is
+    known, and otherwise is ``inner``. The entry point installs it when
+    ``CRUCIBLE_REQUIRE_CALLER`` is set; every model call (answers, helpers,
+    reviews, checks, judges) asks a factory, so none slips past, while what
+    calls no model (listing, reading, `crucible spend`) still works."""
+
+    def __init__(self, inner: Any):
+        self.inner = inner
+
+    def chat(self, model_id: str, toggles: Any = None, **kwargs: Any) -> Any:
+        if current_caller() is None:
+            raise CallerUnknown(REQUIRED_MESSAGE)
+        return self.inner.chat(model_id, toggles, **kwargs)
+
+
+def required(env: Mapping[str, str]) -> bool:
+    return (env.get("CRUCIBLE_REQUIRE_CALLER") or "").strip().lower() in ("1", "true", "yes")
+
+
+def enter_caller(env: Mapping[str, str]) -> None:
+    """What a CLI or MCP entry point does at start: set the caller its
+    environment names and, when the environment requires one, refuse model
+    calls without it."""
+    set_caller(*caller_from_env(env))
+    if required(env):
+        from app.llm.factory import default_model_factory, install_model_factory
+
+        install_model_factory(CallerRequired(default_model_factory()))

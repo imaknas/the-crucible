@@ -1,6 +1,11 @@
 # MCP server
 
-The Crucible can act as a tool for other agents over the [Model Context Protocol](https://modelcontextprotocol.io). Add it to your client's MCP settings (for Claude Desktop, `~/Library/Application Support/Claude/claude_desktop_config.json`):
+The Crucible can act as a tool for other agents over the [Model Context Protocol](https://modelcontextprotocol.io).
+
+> [!TIP]
+> **If you use [brunna](https://github.com/imaknas/brunna), use The Crucible as a brunna service instead of adding it yourself** (see [Use it with brunna](../README.md#use-it-with-brunna)). brunna starts the server for each project that may use it, names that project in every call (so `crucible spend` can tell what each project cost), and its tools appear as `the-crucible__<tool>`. A copy you add to a client yourself as well gives the same agent two sets of the same tools, and its calls carry no project. An installed service (`brunna service add`) keeps its data in its own folder, so it starts with an empty history even if you used The Crucible before; a checkout brunna runs in place shares the web UI's database.
+
+Otherwise, add it to your client's MCP settings (for Claude Desktop, `~/Library/Application Support/Claude/claude_desktop_config.json`):
 
 ```json
 {
@@ -11,12 +16,15 @@ The Crucible can act as a tool for other agents over the [Model Context Protocol
       "env": {
         "OPENAI_API_KEY": "your-key",
         "ANTHROPIC_API_KEY": "your-key",
-        "GOOGLE_API_KEY": "your-key"
+        "GOOGLE_API_KEY": "your-key",
+        "CRUCIBLE_CALLER": "my-project"
       }
     }
   }
 }
 ```
+
+`CRUCIBLE_CALLER` names the project this client works on: every model call the server makes records it, and `crucible spend` sums cost by it. It is read from the server's settings, never from a tool's arguments; without it (and without brunna's) calls are recorded as unknown. Set `CRUCIBLE_REQUIRE_CALLER=1` (in `env` or `backend/.env`) to have the server refuse model calls whose project nobody named.
 
 The server reads `backend/.env` as well, so keys already there need no `env` entry (a key given in `env` wins). It shares the web UI's database, so threads an agent starts show up in the sidebar; to keep them apart, set `DATABASE_PATH`, `UPLOAD_DIR` and `CHROMA_DIR` in `env` to a folder of their own. Every call returns when its work is done: a debate of several rounds can take minutes, longer than some clients wait for a tool. A debate whose call is cancelled is left `interrupted`, and `continue_debate` runs the rounds it has left.
 

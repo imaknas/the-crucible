@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
 
 from app.core import database as db
 from app.services.metrics import HELPERS_KEY, message_metrics, snapshot_day, usage_summary
-from app.services.runs import CALLER_KEY
+from app.services.runs import CALLER_KEY, CALLER_SOURCE_KEY
 
 GROUPINGS: Dict[str, Callable[[Mapping[str, Any]], Optional[str]]] = {
     "caller": lambda c: c["caller"],
@@ -22,14 +22,17 @@ GROUPINGS: Dict[str, Callable[[Mapping[str, Any]], Optional[str]]] = {
 }
 
 
-def _call(caller, model, day, kind, cost, unpriced, input_tokens, output_tokens) -> Dict[str, Any]:
-    return {"caller": caller, "model": model, "day": day, "kind": kind, "cost_usd": cost,
-            "unpriced": unpriced, "input_tokens": input_tokens or 0, "output_tokens": output_tokens or 0}
+def _call(caller, source, model, day, kind, cost, unpriced, input_tokens, output_tokens) -> Dict[str, Any]:
+    return {"caller": caller, "source": source if caller else None, "model": model, "day": day, "kind": kind,
+            "cost_usd": cost, "unpriced": unpriced, "input_tokens": input_tokens or 0, "output_tokens": output_tokens or 0}
 
 
-def _stored(entry: Mapping[str, Any], day: Optional[str], kind: str, caller: Optional[str] = None) -> Dict[str, Any]:
+def _stored(entry: Mapping[str, Any], day: Optional[str], kind: str, caller: Optional[str] = None,
+            source: Optional[str] = None) -> Dict[str, Any]:
     u = usage_summary([entry], day=day)
-    return _call(entry.get("caller", caller), entry.get("model"), day, entry.get("kind") or kind,
+    if "caller" in entry:
+        caller, source = entry["caller"], entry.get("caller_source")
+    return _call(caller, source, entry.get("model"), day, entry.get("kind") or kind,
                  u["cost_usd"], u["unpriced"], u["input_tokens"], u["output_tokens"])
 
 
@@ -57,13 +60,14 @@ async def recorded_calls(graph_app) -> List[Dict[str, Any]]:
             seen.add(msg.id)
             day = snapshot_day(state)
             caller = (state.metadata or {}).get(CALLER_KEY)
+            source = (state.metadata or {}).get(CALLER_SOURCE_KEY) or None
             m = message_metrics(msg, day=day)
             if m and m.get("input_tokens") is not None:
-                calls.append(_call(caller, getattr(msg, "name", None) or state.values.get("active_peer"), day,
+                calls.append(_call(caller, source, getattr(msg, "name", None) or state.values.get("active_peer"), day,
                                    "reply", m["cost_usd"], int(m["cost_usd"] is None),
                                    m["input_tokens"], m["output_tokens"]))
             for entry in (msg.additional_kwargs or {}).get(HELPERS_KEY) or []:
-                calls.append(_stored(entry, day, "helper", caller))
+                calls.append(_stored(entry, day, "helper", caller, source))
     for kind, _thread, record in db.stored_call_records():
         stored = record.get("calls") or {}
         calls.extend(_stored(e, stored.get("day"), kind) for e in stored.get("calls") or [])
@@ -75,7 +79,9 @@ async def recorded_calls(graph_app) -> List[Dict[str, Any]]:
 
 def spend(calls: Iterable[Mapping[str, Any]], by: str = "caller", since: Optional[str] = None) -> List[Dict[str, Any]]:
     """The calls summed per ``by`` (caller, model or day), most spent first:
-    [{key, calls, cost_usd, unpriced, input_tokens, output_tokens}].
+    [{key, calls, cost_usd, unpriced, input_tokens, output_tokens, sources}],
+    ``sources`` saying where the callers came from (platform, configured,
+    web; None for unknown).
     ``since`` (YYYY-MM-DD) leaves out calls made before that day."""
     if by not in GROUPINGS:
         raise ValueError(f"Group by one of {', '.join(GROUPINGS)}.")
@@ -85,7 +91,9 @@ def spend(calls: Iterable[Mapping[str, Any]], by: str = "caller", since: Optiona
         if since and (c["day"] or "") < since:
             continue
         row = rows.setdefault(key(c), {"key": key(c), "calls": 0, "cost_usd": 0.0, "unpriced": 0,
-                                       "input_tokens": 0, "output_tokens": 0})
+                                       "input_tokens": 0, "output_tokens": 0, "sources": []})
+        if c.get("source") not in row["sources"]:
+            row["sources"].append(c.get("source"))
         row["calls"] += 1
         row["cost_usd"] += c["cost_usd"] or 0.0
         row["unpriced"] += c["unpriced"]

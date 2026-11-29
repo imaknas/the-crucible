@@ -1430,9 +1430,9 @@ if __name__ == "__main__":
     from app.core.storage import Storage, set_storage
 
     set_storage(Storage.from_env())
-    from app.services.caller import caller_from_env, set_caller
+    from app.services.caller import enter_caller
 
-    # Which project this server answers (brunna's BRUNNA_CALLER, else
-    # Claude Code's project folder), recorded with every call it makes.
-    set_caller(caller_from_env(os.environ))
+    # Which project this server answers, recorded with every call it makes
+    # (and required before any model call when CRUCIBLE_REQUIRE_CALLER is set).
+    enter_caller(os.environ)
     mcp.run()
