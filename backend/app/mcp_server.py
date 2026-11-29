@@ -1100,7 +1100,7 @@ async def delete_vote(thread_id: str, turn: str) -> Dict[str, Any]:
             turn_id = (await votes.turn_answers(graph_app, thread_id, turn))["turn_id"]
         except ValueError as e:
             raise _tool_error(e)
-    if not db.delete_answer_vote(thread_id, turn_id):
+    if not await asyncio.to_thread(db.delete_answer_vote, thread_id, turn_id):
         raise ToolError(f"No vote on turn {turn_id}.")
     return {"thread_id": thread_id, "turn_id": turn_id, "deleted": True}
 
@@ -1367,7 +1367,7 @@ async def upload_document(thread_id: str, path: str) -> Dict[str, Any]:
 
     if "::" in thread_id:
         raise ToolError(f"{thread_id} is part of a debate; upload to its thread instead.")
-    db.init_db()
+    await asyncio.to_thread(db.init_db)
     try:
         uploaded = await asyncio.to_thread(upload_file, thread_id, path, rag.index_document, ThreadDocumentStore())
     except ValueError as e:

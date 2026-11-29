@@ -62,7 +62,10 @@ def stdout_to_stderr():
 @asynccontextmanager
 async def open_graph():
     """A compiled graph on the shared SQLite checkpointer, closed on exit."""
-    db.init_db()
+    # Off the event loop: init_db writes (migrations), and another run on
+    # this loop (an MCP job beside this one) may be between a checkpoint
+    # INSERT and its commit, which a write on the loop waits on for good.
+    await asyncio.to_thread(db.init_db)
     async with AsyncSqliteSaver.from_conn_string(current_storage().db_path) as saver:
         await saver.setup()
         yield workflow.compile(checkpointer=saver)

@@ -16,11 +16,14 @@ database either way.
 """
 
 import asyncio
+import logging
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 
 from app.services.live import LiveRun, RunRegistry
+
+log = logging.getLogger(__name__)
 
 RUNNING, DONE, FAILED, CANCELLED = "running", "done", "failed", "cancelled"
 # Finished jobs kept for job_result, oldest dropped first.
@@ -99,6 +102,10 @@ class Jobs:
             except TypeError as e:
                 state.finish(FAILED, error=f"Arguments don't fit {tool}: {e}")
             except Exception as e:
+                # The tool's own errors (a ToolError) are the caller's to read;
+                # anything else is kept in the log with where it came from.
+                if e.__class__.__name__ != "ToolError":
+                    log.exception("[Jobs] %s %s failed", tool, job_id)
                 state.finish(FAILED, error=str(e) or e.__class__.__name__)
 
         self.registry.start(job_id, state, run)

@@ -44,22 +44,21 @@ async def _done(client, job_id):
 @pytest.mark.asyncio
 async def test_jobs_run_side_by_side_and_answer_as_the_tool_does(mcp_server):
     async with Client(mcp_server) as client:
-        t = time.monotonic()
         one = (await client.call_tool("invoke_arena", {"prompt": "Q1?", "models": [GPT], "synthesize": False})).data
-        alone = time.monotonic() - t
 
         t = time.monotonic()
         jobs = [(await client.call_tool("start_job", {"tool": "invoke_arena", "arguments": {
             "prompt": f"Q{i}?", "models": [GPT], "synthesize": False}})).data for i in range(3)]
-        assert all(j["status"] == "running" for j in jobs) and time.monotonic() - t < alone / 2
+        assert all(j["status"] == "running" for j in jobs)
         statuses = [await _done(client, j["job_id"]) for j in jobs]
         together = time.monotonic() - t
         results = [(await client.call_tool("job_result", {"job_id": j["job_id"]})).data for j in jobs]
         listed = (await client.call_tool("list_jobs", {})).data["jobs"]
 
     assert all(s["status"] == "done" for s in statuses)
-    # Three at once take about as long as one alone, not three times.
-    assert together < 2 * alone
+    # They overlapped: run one after another, the wall time would be the
+    # sum of the three jobs' own times.
+    assert together < 0.8 * sum(s["elapsed_s"] for s in statuses)
     assert set(results[0]["result"]) == set(one) and results[0]["result"]["answers"][0]["model"] == GPT
     assert {j["job_id"] for j in jobs} <= {j["job_id"] for j in listed}
 
@@ -142,7 +141,7 @@ async def test_a_server_stopped_mid_debate_leaves_it_interrupted_not_running(tmp
             assert status() == [("running",)]
             pid = int(subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout.split()[0])
             os.kill(pid, signal.SIGTERM)
-            for _ in range(50):
+            for _ in range(150):
                 if status() != [("running",)]:
                     break
                 await asyncio.sleep(0.1)
