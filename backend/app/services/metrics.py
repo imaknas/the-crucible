@@ -112,34 +112,12 @@ class ReplyTimer(BaseCallbackHandler):
 NODE_KINDS = {"summarize": "summary", "grade_retrieval": "document grading", "retrieve": "document search"}
 
 
-def reported_usage(usage: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
-    """A LangChain ``usage_metadata`` as one call's usage, its input mended
-    when the provider's own total says more went in.
-
-    Every provider's total is input + output, except one case: a streamed
-    Gemini reply with Google Search runs a second round after the search,
-    and Google's last chunks count that round alone (prompt 23,161, then
-    238). langchain-google-genai (4.4.2) takes the lower count as the
-    running total, so the summed input is the last round's prompt only and
-    the total leaves that round out. The first rounds' input is then the
-    total less the output (all rounds' output), and the reported input is
-    the last round's: their sum. It still misses the last round's output
-    from the total, so it is low by that much (hundreds of tokens), never
-    high. Measured 2026-11-30."""
-    usage = dict(usage or {})
-    total, out, inp = (_int(usage.get(k)) for k in ("total_tokens", "output_tokens", "input_tokens"))
-    if total is not None and out is not None and inp is not None and total - out > inp:
-        usage["input_tokens"] = total - out + inp
-    return usage
-
-
 def call_entry(message: Any, model: Optional[str], kind: str) -> Optional[Dict[str, Any]]:
     """One model call's record, {model, kind, usage}: the model the provider
     says answered, else the one asked. None if the response reported no usage."""
     usage = getattr(message, "usage_metadata", None)
     if not usage:
         return None
-    usage = reported_usage(usage)
     served = (getattr(message, "response_metadata", None) or {}).get("model_name")
     keep = ("input_tokens", "output_tokens", "input_token_details", "output_token_details")
     return {"model": served if isinstance(served, str) and served else model, "kind": kind,
@@ -300,7 +278,7 @@ def message_metrics(
     extra = getattr(msg, "additional_kwargs", None) or {}
     timing = extra.get(TIMING_KEY) if isinstance(extra, dict) else None
     timing = timing if isinstance(timing, dict) else {}
-    usage = reported_usage(getattr(msg, "usage_metadata", None))
+    usage = getattr(msg, "usage_metadata", None) or {}
     helper_calls = extra.get(HELPERS_KEY) if isinstance(extra, dict) else None
     if not timing and not usage and not helper_calls:
         return None
