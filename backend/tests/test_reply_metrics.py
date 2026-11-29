@@ -231,3 +231,32 @@ def test_a_routed_reply_is_priced_as_the_model_that_answered():
     unknown = AIMessage(content="ok", name="gemini-3.5-flash", usage_metadata=usage,
                         response_metadata={"model_name": "something-new"})
     assert message_metrics(unknown, day="2026-11-10", prices=prices)["cost_usd"] == 1.5
+
+
+def test_input_is_counted_from_the_providers_total_when_that_says_more():
+    from app.services.metrics import call_entry, message_metrics
+
+    # A streamed Gemini reply with Google Search, as langchain-google-genai
+    # added it up: the input is the last round's prompt (1,605), the total
+    # less the output the rounds before it (54,647).
+    usage = {"input_tokens": 1605, "output_tokens": 16552, "total_tokens": 71199,
+             "input_token_details": {"cache_read": 42914}, "output_token_details": {"reasoning": 11878}}
+    msg = AIMessage(content="x", name="gemini-4-neon", usage_metadata=usage,
+                    response_metadata={"model_name": "gemini-4-neon"})
+    m = message_metrics(msg, day="2026-11-29")
+    assert m["input_tokens"] == 56252 and m["cached_input_tokens"] == 42914
+    assert m["cost_usd"] == pytest.approx(((56252 - 42914) * 3.00 + 42914 * 0.15 + 16552 * 15.00) / 1_000_000)
+    assert call_entry(msg, "gemini-4-neon", "summary")["usage"]["input_tokens"] == 56252
+    # Every other provider's total is input + output: nothing changes.
+    fine = {"input_tokens": 66251, "output_tokens": 4339, "total_tokens": 70590}
+    assert message_metrics(AIMessage(content="x", name="gpt-6.2-astra", usage_metadata=fine), day="2026-11-29")["input_tokens"] == 66251
+
+
+def test_the_mended_input_is_low_by_the_last_rounds_output_never_high():
+    from app.services.metrics import reported_usage
+
+    # Measured 2026-11-30 (gemini-4-hydrogen, Google Search, streamed): the
+    # chunks said 18,774 in for the first round, then 238 for the round
+    # after the search (whose output was 633); LangChain summed 238 in.
+    summed = {"input_tokens": 238, "output_tokens": 1945, "total_tokens": 20086}
+    assert reported_usage(summed)["input_tokens"] == 18774 + 238 - 633
