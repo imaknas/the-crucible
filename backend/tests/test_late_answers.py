@@ -1,0 +1,87 @@
+"""A model still answering when an arena turn's time runs out: kept
+running into its turn (arena.LateAnswers) rather than cancelled and billed
+anyway; a job gives the models longer."""
+
+import asyncio
+import os
+import time
+from unittest.mock import patch
+
+import pytest
+from fastmcp import Client
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+from app.llm import CallableModelFactory, use_model_factory
+from app.services import arena, history
+from tests.storage_helpers import point
+
+KEYS = {k: "test-key" for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY")}
+FAST, SLOW = "gpt-5.4", "claude-sonnet-5"
+
+
+class _Model(FakeListChatModel):
+    pause: float = 0.0
+
+    def _generate(self, *args, **kwargs):
+        time.sleep(self.pause)
+        return super()._generate(*args, **kwargs)
+
+    def _stream(self, *args, **kwargs):
+        time.sleep(self.pause)
+        yield from super()._stream(*args, **kwargs)
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    point(monkeypatch, db_path=str(tmp_path / "late.sqlite"))
+    factory = CallableModelFactory(lambda m, _t: _Model(responses=[f"reply from {m}"], pause=1.5 if m == SLOW else 0))
+    with use_model_factory(factory), patch.dict(os.environ, KEYS):
+        yield
+
+
+async def _replies(g, thread_id):
+    tree = await history.compact_tree(g, thread_id)
+    return {n["model"]: n for n in tree["nodes"] if n["role"] == "assistant"}
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_model_kept_running_lands_in_its_turn():
+    late = arena.LateAnswers()
+    async with arena.open_graph() as g:
+        result = await arena.collect(arena.run_arena(g, "Q?", "t-late", [FAST, SLOW], {}, timeout=0.5, late=late))
+        assert result["answers"][FAST]["error"] is None
+        assert "still answering" in result["answers"][SLOW]["error"]
+        assert late.running == 1
+        for _ in range(50):
+            if not late.running:
+                break
+            await asyncio.sleep(0.1)
+        replies = await _replies(g, "t-late")
+    assert set(replies) == {FAST, SLOW}
+    assert replies[SLOW]["turn_id"] == replies[FAST]["turn_id"] and replies[SLOW]["metrics"] is not None
+
+
+@pytest.mark.asyncio
+async def test_without_a_place_to_finish_a_timed_out_model_is_stopped():
+    async with arena.open_graph() as g:
+        result = await arena.collect(arena.run_arena(g, "Q?", "t-cut", [FAST, SLOW], {}, timeout=0.5))
+        await asyncio.sleep(2)
+        replies = await _replies(g, "t-cut")
+    assert result["answers"][SLOW]["error"].startswith("timed out") and "still answering" not in result["answers"][SLOW]["error"]
+    assert set(replies) == {FAST}
+
+
+@pytest.mark.asyncio
+async def test_a_job_gives_the_models_longer_than_a_waiting_call(monkeypatch):
+    from app.mcp_server import mcp
+
+    monkeypatch.setattr(arena, "ARENA_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(arena, "JOB_ARENA_TIMEOUT_SECONDS", 10)
+    args = {"prompt": "Q?", "models": [FAST, SLOW], "synthesize": False}
+    async with Client(mcp) as client:
+        waited = (await client.call_tool("invoke_arena", args)).data
+        job = (await client.call_tool("start_job", {"tool": "invoke_arena", "arguments": args})).data
+        await client.call_tool("job_status", {"job_id": job["job_id"], "wait_seconds": 20})
+        result = (await client.call_tool("job_result", {"job_id": job["job_id"]})).data["result"]
+    assert "timed out" in next(a for a in waited["answers"] if a["model"] == SLOW)["error"]
+    assert all(a["error"] is None for a in result["answers"])

@@ -18,6 +18,7 @@ database either way.
 import asyncio
 import logging
 import time
+from contextvars import ContextVar
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 
@@ -26,6 +27,14 @@ from app.services.live import LiveRun, RunRegistry
 log = logging.getLogger(__name__)
 
 RUNNING, DONE, FAILED, CANCELLED = "running", "done", "failed", "cancelled"
+
+# Set inside a job's task: a tool body that waits on models may give them
+# longer, since no client is waiting on the call.
+_in_job: ContextVar[bool] = ContextVar("crucible_in_job", default=False)
+
+
+def in_job() -> bool:
+    return _in_job.get()
 # Finished jobs kept for job_result, oldest dropped first.
 KEEP_FINISHED = 200
 
@@ -94,6 +103,7 @@ class Jobs:
         body = self.tools[tool]
 
         async def run(_run: LiveRun) -> None:
+            _in_job.set(True)
             try:
                 state.finish(DONE, result=await body(**arguments))
             except asyncio.CancelledError:

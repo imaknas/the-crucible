@@ -48,6 +48,38 @@ from app.utils.helpers import extract_text
 # Overall budget for one arena turn; models still running after it are
 # cancelled and reported as timed out.
 ARENA_TIMEOUT_SECONDS = 300
+# The same turn run as an MCP job (services/jobs.py): nobody waits on the
+# call, so its models get three times as long.
+JOB_ARENA_TIMEOUT_SECONDS = 3 * ARENA_TIMEOUT_SECONDS
+
+
+class LateAnswers:
+    """Model calls an arena turn stopped waiting for, kept running.
+
+    A call can't be stopped half way (it runs on a worker thread), so the
+    provider bills it to the end either way; kept, its reply is written into
+    the turn it belongs to when it arrives, with its cost, instead of being
+    thrown away. Holds the tasks (an unreferenced task may be collected) for
+    the process that owns them: ``close`` cancels what is still running when
+    that process ends."""
+
+    def __init__(self) -> None:
+        self._tasks: set = set()
+
+    def keep(self, tasks) -> None:
+        for task in tasks:
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+    @property
+    def running(self) -> int:
+        return len(self._tasks)
+
+    async def close(self) -> None:
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def stdout_to_stderr():
@@ -542,6 +574,7 @@ async def run_arena(
     join_turn: Optional[str] = None,
     angles: Optional[Mapping[str, str]] = None,
     author: Optional[str] = None,
+    late: Optional[LateAnswers] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """Ask every model the same question in parallel, then optionally synthesize.
 
@@ -579,6 +612,11 @@ async def run_arena(
     reviews a plan's security, another its cost): the question is the same
     for every model, the angle goes with its system prompt and stays on its
     reply. Only models of this turn may have one; the synthesis gets none.
+
+    A model still answering when ``timeout`` runs out is reported as timed
+    out; with ``late`` (a process that outlives the call: the MCP server)
+    its call is kept running there and its reply lands in this turn later,
+    rather than being cancelled and paid for anyway.
 
     ``author`` is the model that wrote what the answers review (a plan, a
     draft, code), as the caller names it: it is left out of the default
@@ -639,27 +677,38 @@ async def run_arena(
     loop = asyncio.get_running_loop()
     timeout *= timeout_factor(context.reasoning_effort)
     deadline = loop.time() + timeout
+    timed_out = False
     try:
         while len(answers) < len(models):
             remaining = deadline - loop.time()
             if remaining <= 0:
+                timed_out = True
                 break
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=remaining)
             except asyncio.TimeoutError:
+                timed_out = True
                 break
             if event["type"] == "end":
                 answers[event["model"]] = event
             yield event
     finally:
-        for t in tasks:
-            if not t.done():
+        pending = [t for t in tasks if not t.done()]
+        if timed_out and late is not None:
+            # Out of time, not stopped: let them finish into the turn.
+            late.keep(pending)
+        else:
+            for t in pending:
                 t.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(*pending, return_exceptions=True)
 
+    kept = timed_out and late is not None
     for model in models:
         if model not in answers:
-            event = {"type": "end", "model": model, "content": "", "checkpoint_id": None, "error": f"timed out after {timeout:.0f}s"}
+            error = f"timed out after {timeout:.0f}s"
+            if kept:
+                error += "; it is still answering, and its reply will be added to this turn (with its cost) when it arrives"
+            event = {"type": "end", "model": model, "content": "", "checkpoint_id": None, "error": error}
             answers[model] = event
             yield event
 

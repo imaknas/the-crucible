@@ -38,7 +38,7 @@ from app.core.database import ThreadDocumentStore
 from app.core.schema import is_summary_message, summary_text
 from app.registry import display_name, family_of
 from app.services import arena as arena_svc
-from app.services.jobs import Jobs
+from app.services.jobs import Jobs, in_job
 from app.services.referee import default_synthesizer
 from app.services import debate as debate_svc
 from app.services import history
@@ -60,6 +60,7 @@ async def _lifespan(_server):
         # settle what they stored instead of being cut off mid-cleanup.
         with anyio.CancelScope(shield=True):
             await JOBS.close()
+            await LATE.close()
 
 
 mcp = FastMCP("The Crucible", lifespan=_lifespan)
@@ -227,6 +228,10 @@ async def invoke_arena(
     (a history summary, document grading, recall): {calls, kinds,
     input_tokens, output_tokens, reasoning_tokens, cached_input_tokens,
     cost_usd, unpriced}, or null.
+    A model still answering at the time limit (5 minutes, 15 at high or
+    max effort, three times that when run with start_job) is reported as
+    timed out; it keeps running, and its reply is added to the turn (with
+    its cost) when it arrives: read it with get_thread_messages.
     `notices` say what degraded a turn without failing it (a summary that
     couldn't be written, document search that failed). Raises if every
     model failed; a new thread whose first turn failed entirely is removed.
@@ -313,7 +318,9 @@ async def invoke_arena(
                 graph_app, prompt, thread_id, models, _toggles(use_web_search, use_rag), chosen_synth,
                 context=context, parent_checkpoint_id=parent_checkpoint_id, after_debate=after_debate_session_id,
                 documents=documents, is_deliberation=deliberation, join_turn=join_turn, angles=angles,
-                author=author,
+                author=author, late=LATE,
+                # Run as a job nobody waits on the call: the models get longer.
+                timeout=arena_svc.JOB_ARENA_TIMEOUT_SECONDS if in_job() else arena_svc.ARENA_TIMEOUT_SECONDS,
             ):
                 if event["type"] == "start":
                     result["new_thread"], result["turn_id"] = event["new_thread"], event["turn_id"]
@@ -1438,6 +1445,10 @@ async def get_thread_status(thread_id: str) -> Dict[str, Any]:
 
 
 # ─── Jobs: start now, collect later ──────────────────────────────
+
+# Model calls an arena turn stopped waiting for, finishing into their turn
+# (arena.LateAnswers): the provider bills them either way.
+LATE = arena_svc.LateAnswers()
 
 # The tools a job may run: the long ones. A job runs the tool's own body,
 # so it answers and fails exactly as the tool does.
