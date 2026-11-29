@@ -37,6 +37,9 @@ SYNTHESIS_LABELS_KEY = "crucible_synthesis_labels"
 # ``author``), as the caller named it: a configurable string, so LangGraph
 # copies it into the turn's checkpoint metadata, where a later synthesis reads it.
 AUTHOR_KEY = "crucible_author"
+# The project the run was made for (services/caller.py), a configurable
+# string like AUTHOR_KEY, so every checkpoint of the run carries it.
+CALLER_KEY = "crucible_caller"
 # Shared by every run of one turn (each model answering the same message), so
 # readers can group the replies to it even when they sit on different branches.
 TURN_ID_KEY = "crucible_turn_id"

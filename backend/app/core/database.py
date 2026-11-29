@@ -597,6 +597,29 @@ def list_issue_checks(thread_id: str) -> list[dict]:
     return [json.loads(r[0]) for r in rows]
 
 
+def stored_call_records() -> list[tuple[str, str, dict]]:
+    """Every stored peer review and issue check, as (kind, thread_id,
+    record): what services/spend.py reads their calls from."""
+    conn = get_db_connection()
+    try:
+        rows = [("peer review", t, d) for t, d in conn.execute("SELECT thread_id, data FROM answer_reviews")]
+        rows += [("issue check", t, d) for t, d in conn.execute("SELECT thread_id, data FROM issue_checks")]
+    finally:
+        conn.close()
+    return [(kind, thread, json.loads(data)) for kind, thread, data in rows]
+
+
+def checkpointed_thread_ids() -> list[str]:
+    """Every thread with checkpoints, debate lanes included."""
+    conn = get_db_connection()
+    try:
+        return [r[0] for r in conn.execute("SELECT DISTINCT thread_id FROM checkpoints")]
+    except sqlite3.OperationalError:
+        return []  # no checkpoint table yet
+    finally:
+        conn.close()
+
+
 class ThreadDocumentStore:
     """Documents attached to a conversation, stored once per thread and filename.
 

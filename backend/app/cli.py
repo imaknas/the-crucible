@@ -63,6 +63,11 @@ def _main(
     # a program embedding it).
     if not has_storage():
         set_storage(Storage.from_env())
+    from app.services.caller import caller_from_env, current_caller, set_caller
+
+    # Which project runs this command, recorded with every call it makes.
+    if current_caller() is None:
+        set_caller(caller_from_env(os.environ))
 
 console = Console()
 
@@ -2183,6 +2188,48 @@ def models(
     console.print(table)
     console.print("[dim]Tier: how each provider ranks its own models on its models page (top, high, mid, fast); "
                   "★ the reviewer to suggest from each provider.[/dim]")
+
+
+@app.command()
+def spend(
+    by: str = typer.Option("caller", "--by", help="Group by caller (the project that made the calls), model or day."),
+    since: Optional[str] = typer.Option(None, "--since", help="Only calls from this day on (YYYY-MM-DD, UTC)."),
+    format_output: str = _opt_format(),
+):
+    """
+    [bold]💸 Spend[/bold] — What the recorded model calls cost, by project, model or day.
+
+    Replies (with the calls made for each), peer reviews, issue checks and
+    debate judges. A call recorded before callers were, or by a process
+    that didn't say who it runs for, is "(unknown)".
+    """
+    as_json = _check_format(format_output)
+    from app.services.arena import open_graph
+    from app.services.spend import GROUPINGS, recorded_calls, spend as spend_rows
+
+    if by not in GROUPINGS:
+        raise typer.BadParameter(f"--by is one of {', '.join(GROUPINGS)}")
+
+    async def collect():
+        async with open_graph() as graph_app:
+            return await recorded_calls(graph_app)
+
+    rows = spend_rows(_run(collect(), as_json), by=by, since=since)
+    if as_json:
+        _emit_json({"by": by, "since": since, "rows": rows, "cost_usd": sum(r["cost_usd"] for r in rows)})
+        return
+    from rich.table import Table
+    from rich.text import Text
+
+    table = Table(box=None)
+    for col, justify in ((by.capitalize(), "left"), ("Calls", "right"), ("In", "right"), ("Out", "right"), ("Cost", "right")):
+        table.add_column(col, justify=justify)
+    for r in rows:
+        cost = f"${r['cost_usd']:,.4f}" + (f" + {r['unpriced']} unpriced" if r["unpriced"] else "")
+        table.add_row(Text(r["key"] or "(unknown)"), f"{r['calls']:,}", f"{r['input_tokens']:,}", f"{r['output_tokens']:,}", cost)
+    console.print(table)
+    console.print(f"[dim]Total ${sum(r['cost_usd'] for r in rows):,.4f}"
+                  f"{' since ' + since if since else ''}. Component lists and branch summaries aren't stored, so aren't counted.[/dim]")
 
 
 @app.command()

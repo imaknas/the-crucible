@@ -38,6 +38,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.runnables.config import merge_configs
 
 from app.catalog.prices import ModelPrice, PriceBook, load_prices
+from app.services.caller import current_caller
 from app.services.message_format import message_model
 from app.services.recall import INTERNAL_TAG
 from app.utils.helpers import extract_text
@@ -120,9 +121,14 @@ def call_entry(message: Any, model: Optional[str], kind: str) -> Optional[Dict[s
         return None
     served = (getattr(message, "response_metadata", None) or {}).get("model_name")
     keep = ("input_tokens", "output_tokens", "input_token_details", "output_token_details")
-    return {"model": served if isinstance(served, str) and served else model, "kind": kind,
-            "usage": {k: dict(usage[k]) if isinstance(usage.get(k), Mapping) else usage.get(k)
-                      for k in keep if usage.get(k) is not None}}
+    entry = {"model": served if isinstance(served, str) and served else model, "kind": kind,
+             "usage": {k: dict(usage[k]) if isinstance(usage.get(k), Mapping) else usage.get(k)
+                       for k in keep if usage.get(k) is not None}}
+    # The project it was made for, so stored calls (reviews, checks, a
+    # debate's judge) can be told apart by project (services/spend.py).
+    if caller := current_caller():
+        entry["caller"] = caller
+    return entry
 
 
 class UsageMeter(BaseCallbackHandler):

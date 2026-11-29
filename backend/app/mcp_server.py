@@ -22,6 +22,7 @@ import asyncio
 import functools
 import inspect
 import logging
+import os
 import sys
 from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
@@ -1429,4 +1430,9 @@ if __name__ == "__main__":
     from app.core.storage import Storage, set_storage
 
     set_storage(Storage.from_env())
+    from app.services.caller import caller_from_env, set_caller
+
+    # Which project this server answers (brunna's BRUNNA_CALLER, else
+    # Claude Code's project folder), recorded with every call it makes.
+    set_caller(caller_from_env(os.environ))
     mcp.run()

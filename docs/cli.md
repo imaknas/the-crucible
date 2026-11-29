@@ -5,6 +5,7 @@ The backend installs a `crucible` command that can do everything the web UI does
 **Setup**
 
 ```bash
+uv run crucible spend --since 2026-12-01    # what the recorded calls cost, by the project that made them (--by model|day)
 uv run crucible models                     # model IDs, which have a key, web search, how each provider ranks it (★ the reviewer to suggest) and price (--all adds legacy ones)
 uv run crucible keys                       # which provider keys are set (masked)
 uv run crucible keys --set OPENAI_API_KEY  # asks for the value without echoing; --unset removes one
