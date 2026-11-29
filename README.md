@@ -80,6 +80,18 @@ Every command takes `--format json`, and everything it creates appears in the we
 
 The same capabilities are MCP tools (`invoke_arena`, `run_debate`, `get_thread_tree`, `search_thread`, …), so another agent can consult a panel of models and branch their conversations. [MCP setup and tool list →](docs/mcp.md)
 
+### Use it with brunna
+
+The Crucible can also be installed as a [brunna](https://github.com/imaknas/brunna) service:
+
+```bash
+brunna service add the-crucible
+# or from the repository, at a release:
+brunna service add https://github.com/imaknas/the-crucible --ref v1.1.0
+```
+
+brunna then runs its CLI and MCP server in their own sandbox. Your provider keys go in as the service's secrets (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`; any one is enough), conversations are kept in the service's own state folder, and agents in the projects you allow can call its MCP tools, for example to have models from several providers review a plan blind (`invoke_arena` with `author`, then `synthesize_answers` with `mode="issues"`). The service is the CLI and the MCP server, not the web UI. What brunna installs is declared in [`brunna-service.yaml`](brunna-service.yaml); how services work is in brunna's [docs/services.md](https://github.com/imaknas/brunna/blob/main/docs/services.md). Without brunna, everything above works as before.
+
 ## 🔬 Research: what survives compaction?
 
 The Crucible doubles as a testbed for one question: when a long conversation is summarized to fit the context window, which details survive, and why are the rest lost? Facts are planted in long synthetic conversations, the app's real pipeline summarizes them turn by turn, and an *oracle* checks whether each fact is still in the context. Pilot-scale findings so far:
