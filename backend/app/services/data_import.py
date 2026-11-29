@@ -20,6 +20,18 @@ from app.core.storage import Storage
 DATABASE = "checkpoints.sqlite"
 UPLOADS = "uploads"
 INDEX = "chroma_db"
+# Left beside the database while an import runs: a server already running
+# on this data (an MCP server a session keeps open) opens its graph per
+# call, and arena.open_graph refuses while this is there.
+MARKER = ".import-in-progress"
+
+
+def marker_path(storage: Storage) -> str:
+    return os.path.join(os.path.dirname(storage.db_path) or ".", MARKER)
+
+
+def importing(storage: Storage) -> bool:
+    return os.path.exists(marker_path(storage))
 
 
 def source_of(folder: str) -> Storage:
@@ -62,23 +74,47 @@ def import_data(source: Storage, dest: Storage) -> Dict[str, Any]:
             "histories. Import into a fresh installation, before using it."
         )
     os.makedirs(os.path.dirname(dest.db_path) or ".", exist_ok=True)
-    src = sqlite3.connect(f"file:{source.db_path}?mode=ro", uri=True)
+    marker = marker_path(dest)
+    Path(marker).write_text("importing\n")
     try:
-        out = sqlite3.connect(dest.db_path)
+        # Each part is written beside its place, then renamed into it, so a
+        # failure leaves the destination as it was, never half copied.
+        staged = dest.db_path + ".importing"
+        src = sqlite3.connect(f"file:{source.db_path}?mode=ro", uri=True)
         try:
-            src.backup(out)
+            out = sqlite3.connect(staged)
+            try:
+                src.backup(out)
+            finally:
+                out.close()
         finally:
-            out.close()
+            src.close()
+        copied = {"database": _counts(staged), "uploads": 0, "index": False}
+        for part, src_dir, dst_dir in (("uploads", source.upload_dir, dest.upload_dir),
+                                       ("index", source.chroma_dir, dest.chroma_dir)):
+            if os.path.isdir(src_dir):
+                shutil.rmtree(dst_dir + ".importing", ignore_errors=True)
+                shutil.copytree(src_dir, dst_dir + ".importing", symlinks=False)
+                if part == "uploads":
+                    copied["uploads"] = sum(len(f) for _, _, f in os.walk(dst_dir + ".importing"))
+                else:
+                    copied["index"] = True
+        for suffix in ("-wal", "-shm"):
+            if os.path.exists(dest.db_path + suffix):
+                os.remove(dest.db_path + suffix)
+        os.replace(staged, dest.db_path)
+        for src_dir, dst_dir in ((source.upload_dir, dest.upload_dir), (source.chroma_dir, dest.chroma_dir)):
+            if os.path.isdir(dst_dir + ".importing"):
+                shutil.rmtree(dst_dir, ignore_errors=True)
+                os.replace(dst_dir + ".importing", dst_dir)
+        return copied
     finally:
-        src.close()
-    copied = {"database": _counts(dest.db_path), "uploads": 0, "index": False}
-    if os.path.isdir(source.upload_dir):
-        shutil.copytree(source.upload_dir, dest.upload_dir, dirs_exist_ok=True)
-        copied["uploads"] = sum(len(files) for _, _, files in os.walk(dest.upload_dir))
-    if os.path.isdir(source.chroma_dir):
-        shutil.copytree(source.chroma_dir, dest.chroma_dir, dirs_exist_ok=True)
-        copied["index"] = True
-    return copied
+        for leftover in (dest.db_path + ".importing",):
+            if os.path.exists(leftover):
+                os.remove(leftover)
+        for leftover in (dest.upload_dir + ".importing", dest.chroma_dir + ".importing"):
+            shutil.rmtree(leftover, ignore_errors=True)
+        os.remove(marker)
 
 
 def _counts(db_path: str) -> Dict[str, int]:

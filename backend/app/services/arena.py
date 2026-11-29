@@ -65,6 +65,10 @@ async def open_graph():
     # Off the event loop: init_db writes (migrations), and another run on
     # this loop (an MCP job beside this one) may be between a checkpoint
     # INSERT and its commit, which a write on the loop waits on for good.
+    from app.services.data_import import importing
+
+    if importing(current_storage()):
+        raise ValueError("The Crucible's data is being imported right now (crucible import-data); try again once it is done.")
     await asyncio.to_thread(db.init_db)
     async with AsyncSqliteSaver.from_conn_string(current_storage().db_path) as saver:
         await saver.setup()

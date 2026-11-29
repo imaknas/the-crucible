@@ -5,6 +5,7 @@ resumed from each other's half-written turns.
 """
 
 import asyncio
+import time
 import os
 from unittest.mock import patch
 
@@ -31,6 +32,13 @@ class _SlowFake(FakeListChatModel):
     async def _agenerate(self, *args, **kwargs):
         await asyncio.sleep(0.05)
         return await super()._agenerate(*args, **kwargs)
+
+    def _generate(self, *args, **kwargs):
+        # The graph's nodes call models on worker threads: long enough that
+        # frames sent together arrive while the first model still runs,
+        # however loaded the machine (they then belong to one turn).
+        time.sleep(0.5)
+        return super()._generate(*args, **kwargs)
 
 
 def _fake_model(model_id, *_a, **_kw):

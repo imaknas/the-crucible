@@ -76,3 +76,25 @@ async def test_the_command_imports_into_this_installations_folder(tmp_path):
         reset_storage(token)
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["database"]["threads"] == 1
+
+
+@pytest.mark.asyncio
+async def test_while_an_import_runs_this_installation_opens_no_graph(tmp_path):
+    from app.services.data_import import marker_path
+
+    new = source_of(str(tmp_path / "new"))
+    os.makedirs(tmp_path / "new")
+    open(marker_path(new), "w").close()
+    token = set_storage(new)
+    try:
+        with pytest.raises(ValueError, match="being imported"):
+            async with arena.open_graph():
+                pass
+    finally:
+        reset_storage(token)
+    # Nothing is left behind by an import: no marker, no staged copies.
+    os.remove(marker_path(new))
+    old = tmp_path / "old"
+    await _old_installation(old)
+    import_data(source_of(str(old)), new)
+    assert sorted(os.listdir(tmp_path / "new")) == ["checkpoints.sqlite", "chroma_db", "uploads"]
