@@ -9,7 +9,7 @@ in ``frontend/src/lib/referee.ts`` (both test the same cases).
 """
 
 import os
-from typing import Mapping, Sequence
+from typing import Iterable, Mapping, Sequence
 
 from app.registry import MODEL_REGISTRY, REFEREE_MODELS
 
@@ -18,14 +18,16 @@ def default_synthesizer(
     answering: Sequence[str],
     candidates: Sequence[str] = REFEREE_MODELS,
     env: Mapping[str, str] = os.environ,
+    avoid_families: Iterable[str] = (),
 ) -> str:
     """The first of `candidates` (registry REFEREE_MODELS, one per family)
-    whose family wrote none of the answers and whose key is set, else the
-    first answering model. With one model per family answering (the default
-    arena) and no fourth family's key, there is no outsider; the callers'
-    warnings say so."""
+    whose family wrote none of the answers, nor is one of `avoid_families`
+    (the family of what the answers review: invoke_arena's author), and
+    whose key is set, else the first answering model. With one model per
+    family answering (the default arena) and no fourth family's key, there
+    is no outsider; the callers' warnings say so."""
     from app.llm.factory import first_offered_with_key
 
-    answered = {MODEL_REGISTRY[m]["family"] for m in answering if m in MODEL_REGISTRY}
+    answered = {MODEL_REGISTRY[m]["family"] for m in answering if m in MODEL_REGISTRY} | set(avoid_families)
     outsiders = [m for m in candidates if m in MODEL_REGISTRY and MODEL_REGISTRY[m]["family"] not in answered]
     return first_offered_with_key(outsiders, env) or answering[0]

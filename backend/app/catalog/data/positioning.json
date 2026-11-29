@@ -1,0 +1,29 @@
+{
+  "_doc": "How each provider positions its own models, from its model overview page: the tier the page's wording supports (top: the provider calls it its most capable or strongest; high: placed just below it; mid: the everyday balance of speed and intelligence; fast: speed, efficiency or volume) and the words it uses. Hand-kept like prices.json: no API says this. A model a page doesn't describe has no entry (its tier is unknown, never guessed from a name or a price).",
+  "checked": "2026-11-29",
+  "sources": {
+    "openai": "https://developers.openai.com/api/docs/models",
+    "anthropic": "https://platform.claude.com/docs/en/about-claude/models/overview",
+    "google": "https://aistudio.google.com/docs/models",
+    "xai": "https://docs.x.ai/docs/models"
+  },
+  "models": {
+    "gpt-6.2-astra": {"source": "openai", "tier": "top", "says": "Our most capable model for your hardest projects, from start to finish."},
+    "gpt-6.2-sol": {"source": "openai", "tier": "mid", "says": "Our go-to model for everyday work, from coding to powering agents at scale."},
+    "gpt-6.1-terra": {"source": "openai", "tier": "fast", "says": "A fast, efficient model for visual reasoning, precise computer use, and clear, natural writing."},
+    "gpt-6-luna": {"source": "openai", "tier": "fast", "says": "Our most efficient model for focused, high-volume tasks."},
+
+    "claude-fable-5-2": {"source": "anthropic", "tier": "top", "says": "Use Claude Fable 5.2 for demanding reasoning and long-horizon agentic work, or when your evals on Claude Opus 5.5 at higher effort still fall short."},
+    "claude-opus-5-5": {"source": "anthropic", "tier": "high", "says": "If you're unsure which model to use, start with Claude Opus 5.5 for most workloads."},
+    "claude-sonnet-5-5": {"source": "anthropic", "tier": "mid", "says": "The best combination of speed and intelligence"},
+    "claude-haiku-5-5": {"source": "anthropic", "tier": "fast", "says": "For high-volume, latency-sensitive tasks such as classification, extraction, and routing"},
+
+    "gemini-4-carbon": {"source": "google", "tier": "top", "says": "Our strongest reasoning model"},
+    "gemini-4-argon": {"source": "google", "tier": "high", "says": "Our efficient Gemini 4 frontier reasoning model, delivering faster responses and lower token spend per turn compared to Gemini 4 Carbon"},
+    "gemini-4-neon": {"source": "google", "tier": "mid", "says": "Frontier-level intelligence with fast end-to-end task completion"},
+    "gemini-4-hydrogen": {"source": "google", "tier": "fast", "says": "Brings cutting-edge intelligence to everyone, with speed and efficiency for everyday coding and agentic workflows."},
+    "gemini-3.5-flash-lite": {"source": "google", "tier": "fast", "says": "Our fastest, most cost-effective 3.5 model for high-throughput execution."},
+
+    "grok-4.7": {"source": "xai", "tier": "top", "says": "It is the most capable model we've built."}
+  }
+}

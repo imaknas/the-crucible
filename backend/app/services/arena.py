@@ -14,7 +14,7 @@ from typing import Any, AsyncGenerator, Callable, Dict, List, Mapping, Optional,
 
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from app.registry import DEFAULT_ARENA_MODELS, FAMILY_META, MODEL_REGISTRY, display_name
+from app.registry import DEFAULT_ARENA_MODELS, FAMILY_META, MODEL_REGISTRY, REVIEWER_MODELS, display_name, family_of
 from app.core import database as db
 from app.core.storage import current_storage
 from app.llm import has_credentials
@@ -32,6 +32,7 @@ from app.services.synthesis import (
     synthesis_framing,
 )
 from app.services.runs import (
+    AUTHOR_KEY,
     SYNTHESIS_ANSWERS_KEY,
     SYNTHESIS_LABELS_KEY,
     SYNTHESIS_MODE_KEY,
@@ -103,6 +104,21 @@ def resolve_models(models: Optional[List[str]] = None) -> List[str]:
     return chosen
 
 
+def resolve_panel(models: Optional[List[str]] = None, author: Optional[str] = None) -> List[str]:
+    """resolve_models, with the ``author`` (the model that wrote what the
+    answers review) left out of the default models: a model rarely finds its
+    own mistakes. Named models are kept as named, the author too
+    (panel_warnings says so). ValueError as resolve_models, or when the
+    author was the only default model with a key."""
+    resolved = resolve_models(models)
+    if models or not author:
+        return resolved
+    left = [m for m in resolved if m != author]
+    if not left:
+        raise ValueError(f"The only default model with an API key is the author, {display_name(author)}: name the reviewers.")
+    return left
+
+
 def _names(models: Sequence[str]) -> str:
     return ", ".join(display_name(m) for m in models)
 
@@ -111,6 +127,7 @@ def panel_warnings(
     requested: Optional[Sequence[str]],
     answering: Sequence[str],
     synthesizer: Optional[str] = None,
+    author: Optional[str] = None,
 ) -> List[str]:
     """What weakens a set of answers as independent evidence, said where the
     run is reported (a note in the CLI, a JSON ``warnings`` list, MCP), never a
@@ -119,10 +136,13 @@ def panel_warnings(
     - the default models were asked for and some had no key, so fewer answer
       than the caller may think;
     - several answers come from one provider, whose mistakes tend to be alike;
-    - the synthesizer also answered, and models favour text they wrote."""
+    - the synthesizer also answered, and models favour text they wrote;
+    - with an ``author`` (the model that wrote what is reviewed): it reviews
+      itself, reviewers or the synthesizer share its provider (their
+      mistakes tend to match its own), or its provider is unknown."""
     warnings = []
     if not requested:
-        missing = [m for m in DEFAULT_ARENA_MODELS if m in MODEL_REGISTRY and m not in answering]
+        missing = [m for m in DEFAULT_ARENA_MODELS if m in MODEL_REGISTRY and m not in answering and m != author]
         if missing:
             warnings.append(f"No API key for {_names(missing)}: answering with {_names(answering)} only.")
     families = {MODEL_REGISTRY[m]["family"] for m in answering if m in MODEL_REGISTRY}
@@ -137,6 +157,28 @@ def panel_warnings(
             f"{display_name(synthesizer)} writes the synthesis and also answered: models tend to favour "
             "text they wrote. A model from a provider that didn't answer reads them without its own among them."
         )
+    if author:
+        warnings.extend(_author_warnings(author, answering, synthesizer))
+    return warnings
+
+
+def _author_warnings(author: str, answering: Sequence[str], synthesizer: Optional[str]) -> List[str]:
+    family = family_of(author)
+    if family is None:
+        return [f"The author, {author}, isn't a model this app knows, so reviewers from its provider can't be pointed out."]
+    label = FAMILY_META.get(family, {}).get("label", family)
+    warnings = []
+    if author in answering:
+        warnings.append(f"{display_name(author)} wrote what is being reviewed and reviews it too: a model rarely finds its own mistakes.")
+    kin = [m for m in answering if m != author and family_of(m) == family]
+    if kin:
+        warnings.append(
+            f"{_names(kin)} {'comes' if len(kin) == 1 else 'come'} from the author's provider ({label}): "
+            "their mistakes tend to match its own."
+        )
+    if synthesizer and family_of(synthesizer) == family:
+        who = "is the author" if synthesizer == author else f"comes from the author's provider ({label})"
+        warnings.append(f"{display_name(synthesizer)} writes the synthesis and {who}.")
     return warnings
 
 
@@ -146,16 +188,28 @@ def list_models(day: Optional[str] = None) -> List[Dict[str, Any]]:
     web, which reasoning efforts it takes (None: not verified yet), its
     context window as the provider reports it, and its price in USD
     per million tokens on ``day`` (default: today; from the providers'
-    pricing pages, catalog/prices.py; None for an unpriced model)."""
+    pricing pages, catalog/prices.py; None for an unpriced model). Also how
+    its provider positions it (``tier``: top, high, mid or fast, and
+    ``positioning``: the provider's words, page and date checked, from its
+    model overview page, catalog/positioning.py; None where the page says
+    nothing) and whether it is the reviewer to suggest from its family
+    (registry.REVIEWER_MODELS)."""
     import datetime
 
-    from app.catalog import PriceBook, load_catalog, load_prices
+    from app.catalog import PriceBook, load_catalog, load_positioning, load_prices
 
     try:
         catalog = load_catalog()
     except Exception:
         catalog = None
     prices = PriceBook(load_prices(), day or datetime.date.today().isoformat())
+    positioning = load_positioning()
+    reviewers = set(REVIEWER_MODELS.values())
+
+    def placed(model_id: str) -> Optional[Dict[str, str]]:
+        p = positioning.get(model_id)
+        return {"says": p.says, "source": p.source, "checked": p.checked} if p else None
+
     return [
         {
             "id": model_id,
@@ -168,6 +222,9 @@ def list_models(day: Optional[str] = None) -> List[Dict[str, Any]]:
             "price_per_mtok": _price(prices, model_id),
             # Which reasoning efforts it takes; None until verified (catalog-sync).
             "reasoning_efforts": _efforts(catalog, model_id),
+            "tier": positioning[model_id].tier if model_id in positioning else None,
+            "positioning": placed(model_id),
+            "recommended_reviewer": model_id in reviewers,
         }
         for model_id, cfg in MODEL_REGISTRY.items()
     ]
@@ -210,6 +267,7 @@ async def model_turn(
     turn_id: Optional[str] = None,
     turn_note: Optional[Mapping[str, str]] = None,
     joins_turn: bool = False,
+    configurable: Optional[Mapping[str, Any]] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """chat.stream_turn as model-tagged events: ``token`` {model, token}, then
     ``end`` {model, content, checkpoint_id, error, turn_id,
@@ -230,6 +288,7 @@ async def model_turn(
         turn_note=turn_note,
         with_path=False,
         joins_turn=joins_turn,
+        configurable=configurable,
     ):
         if event["type"] == "token":
             yield {"type": "token", "model": model, "token": event["token"]}
@@ -475,6 +534,7 @@ async def run_arena(
     is_deliberation: bool = False,
     join_turn: Optional[str] = None,
     angles: Optional[Mapping[str, str]] = None,
+    author: Optional[str] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """Ask every model the same question in parallel, then optionally synthesize.
 
@@ -512,6 +572,12 @@ async def run_arena(
     reviews a plan's security, another its cost): the question is the same
     for every model, the angle goes with its system prompt and stays on its
     reply. Only models of this turn may have one; the synthesis gets none.
+
+    ``author`` is the model that wrote what the answers review (a plan, a
+    draft, code), as the caller names it: it is left out of the default
+    models (resolve_panel), warned about when it or its provider reviews
+    (panel_warnings), and recorded on the turn (runs.AUTHOR_KEY), so a later
+    synthesis of these answers keeps its provider out too.
     """
     angles = {m: a for m, a in (angles or {}).items() if a and a.strip()}
     if join_turn:
@@ -522,7 +588,7 @@ async def run_arena(
         if not models:
             raise ValueError("Name the model(s) to add to the turn.")
     requested = list(models or [])
-    models = resolve_models(models)
+    models = resolve_panel(models, author)
     if synthesizer:
         resolve_models([synthesizer])
     contexts = model_contexts(models, context, angles)
@@ -546,7 +612,7 @@ async def run_arena(
     yield {
         "type": "start", "models": models, "thread_id": thread_id, "parent_checkpoint_id": start.default,
         "parents": parents, "new_thread": start.new_thread, "turn_id": turn_id, "prompt": prompt,
-        "warnings": panel_warnings(requested, models, synthesizer),
+        "warnings": panel_warnings(requested, models, synthesizer, author),
     }
 
     queue: asyncio.Queue = asyncio.Queue()
@@ -555,7 +621,8 @@ async def run_arena(
         try:
             async for event in model_turn(graph_app, thread_id, parents[model], model, prompt, toggles, contexts[model],
                                           documents=documents, document_names=document_names,
-                                          is_deliberation=is_deliberation, turn_id=turn_id, joins_turn=joins):
+                                          is_deliberation=is_deliberation, turn_id=turn_id, joins_turn=joins,
+                                          configurable={AUTHOR_KEY: author} if author else None):
                 await queue.put(event)
         except Exception as e:
             await queue.put({"type": "end", "model": model, "content": "", "checkpoint_id": None, "error": str(e)})
@@ -594,7 +661,7 @@ async def run_arena(
         return
 
     asked = await question_point(graph_app, thread_id, usable[0]["checkpoint_id"])
-    ask = synthesis_ask([{**a, "question": prompt, "turn_id": turn_id} for a in usable])
+    ask = synthesis_ask([{**a, "question": prompt, "turn_id": turn_id, "author": author} for a in usable])
     async for event in _synthesize(graph_app, thread_id, asked, synthesizer, ask, toggles, context):
         yield event
 
@@ -676,7 +743,8 @@ async def latest_branch_answers(graph_app, thread_id: str) -> List[Dict[str, Any
 async def answer_at(graph_app, thread_id: str, checkpoint_id: str) -> Dict[str, Any]:
     """The reply a checkpoint ends on and the question it answered:
     {model, content, checkpoint_id, question, metrics, angle, effort,
-    turn_id}. Raises ValueError if there is none."""
+    turn_id, author (what the turn's answers review was written by, when
+    the caller said)}. Raises ValueError if there is none."""
     state = await graph_app.aget_state(thread_config(thread_id, checkpoint_id))
     messages = (state.values or {}).get("messages", []) if state else []
     if not messages or getattr(messages[-1], "type", "") != "ai":
@@ -692,6 +760,7 @@ async def answer_at(graph_app, thread_id: str, checkpoint_id: str) -> Dict[str, 
         "angle": reply_angle(last),
         "effort": reply_effort(last),
         "turn_id": (state.metadata or {}).get(TURN_ID_KEY),
+        "author": (state.metadata or {}).get(AUTHOR_KEY),
     }
 
 
@@ -833,6 +902,18 @@ def synthesis_note(mode: str = "merge", question: Optional[str] = None,
     return note
 
 
+def author_of(answers: Sequence[Mapping[str, Any]]) -> Optional[str]:
+    """The author every one of these answers was asked to review, when they
+    share one (runs.AUTHOR_KEY)."""
+    authors = {a.get("author") for a in answers}
+    return next(iter(authors)) if len(authors) == 1 else None
+
+
+def _avoiding(author: Optional[str]) -> List[str]:
+    family = family_of(author)
+    return [family] if family else []
+
+
 async def turn_models_of(graph_app, thread_id: str, answers: Sequence[Mapping[str, Any]]) -> Optional[List[str]]:
     """Every model that answered the turn these answers belong to, when
     they belong to one: the set a blind comparison letters."""
@@ -921,7 +1002,7 @@ async def answer_components(
         answers = await latest_turn_answers(graph_app, thread_id)
     if len(answers) < 2:
         raise ValueError(f"A checklist needs at least two answers; got {len(answers)}.")
-    model = model or default_synthesizer([a["model"] for a in answers])
+    model = model or default_synthesizer([a["model"] for a in answers], avoid_families=_avoiding(author_of(answers)))
     resolve_models([model])
     labelled = blind_labels(answers, await turn_models_of(graph_app, thread_id, answers))
     config = {"configurable": {"model_factory": factory}} if factory else {}
@@ -995,7 +1076,8 @@ async def synthesize_thread(
             f"{len(answers)}. Name them with their checkpoints."
         )
     answering = [a["model"] for a in answers]
-    synthesizer = synthesizer or default_synthesizer(answering)
+    author = author_of(answers)
+    synthesizer = synthesizer or default_synthesizer(answering, avoid_families=_avoiding(author))
     resolve_models([synthesizer])
     asked = answers[0].get("question") or await _latest_question(graph_app, thread_id)
     parent, _ = await fork_point(
@@ -1004,7 +1086,7 @@ async def synthesize_thread(
     )
     yield {"type": "start", "models": answering, "thread_id": thread_id,
            "parent_checkpoint_id": parent, "parents": {}, "new_thread": False, "turn_id": None,
-           "warnings": panel_warnings(answering, answering, synthesizer)}
+           "warnings": panel_warnings(answering, answering, synthesizer, author)}
     for a in answers:
         yield {"type": "end", "model": a["model"], "content": a["content"], "checkpoint_id": a["checkpoint_id"],
                "error": None, "metrics": a.get("metrics"), "angle": a.get("angle"), "effort": a.get("effort")}

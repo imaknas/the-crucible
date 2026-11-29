@@ -32,7 +32,7 @@ import typer
 from rich.console import Console
 
 from app.core.storage import current_storage, set_storage
-from app.registry import DEFAULT_MODEL
+from app.registry import DEFAULT_MODEL, family_of
 from app.services.referee import default_synthesizer
 
 app = typer.Typer(
@@ -123,11 +123,11 @@ def _emit_json(data: Dict[str, Any]) -> None:
     typer.echo(json.dumps(data, ensure_ascii=False, indent=2, default=str))
 
 
-def _validate_models(models: Optional[List[str]], as_json: bool) -> List[str]:
-    from app.services.arena import resolve_models
+def _validate_models(models: Optional[List[str]], as_json: bool, author: Optional[str] = None) -> List[str]:
+    from app.services.arena import resolve_panel
 
     try:
-        return resolve_models(models)
+        return resolve_panel(models, author)
     except ValueError as e:
         _fail(str(e), as_json)
         return []  # unreachable
@@ -378,6 +378,11 @@ def arena(
         help="MODEL=ANGLE: the angle that model answers from, e.g. gpt-6.2-astra=security (repeat the flag; "
              "the question stays the same for every model).",
     ),
+    author: Optional[str] = typer.Option(
+        None, "--author",
+        help="The model that wrote what is reviewed (a plan, a draft, code): left out of the default models, "
+             "kept out of the synthesis, and named in a note when it or its provider reviews.",
+    ),
     format_output: str = _opt_format(),
 ):
     """
@@ -403,9 +408,10 @@ def arena(
         raise typer.BadParameter("--join-turn writes no synthesis; use `crucible synthesize`", param_hint="--judge")
     if not prompt and not deliberate and not join_turn:
         _fail("No prompt provided. Pass the question as an argument.", as_json)
-    resolved = _validate_models(models, as_json)
+    resolved = _validate_models(models, as_json, author)
     angles = _parse_angles(angle, resolved)
-    synthesizer = None if (no_synthesize or deliberate or join_turn) else (judge or default_synthesizer(resolved))
+    avoid = [f] if (f := family_of(author)) else []
+    synthesizer = None if (no_synthesize or deliberate or join_turn) else (judge or default_synthesizer(resolved, avoid_families=avoid))
     if synthesizer:
         _validate_models([synthesizer], as_json)
     context = _run_context(as_json, summarizer, system, effort)
@@ -415,7 +421,7 @@ def arena(
     result = _run(
         _run_turn(prompt or "", resolved, thread_id, synthesizer, _toggles(web_search, rag), as_json, context,
                   parent=from_checkpoint, after_debate=after_debate, documents=documents, deliberate=deliberate,
-                  join_turn=join_turn, angles=angles, requested=models or []),
+                  join_turn=join_turn, angles=angles, requested=models or [], author=author),
         as_json,
     )
     if as_json:
@@ -427,7 +433,7 @@ def arena(
 
 async def _run_turn(prompt, models, thread_id, synthesizer, toggles, as_json, context=None, *,
                     parent=None, after_debate=None, documents=None, deliberate=False, join_turn=None, angles=None,
-                    requested=None):
+                    requested=None, author=None):
     """One turn by every model in ``models`` (chat is one model), then the
     synthesis if a synthesizer is set; with ``join_turn``, those models'
     answers to that earlier turn. ``requested`` is what the person asked
@@ -463,7 +469,7 @@ async def _run_turn(prompt, models, thread_id, synthesizer, toggles, as_json, co
                                          toggles, synthesizer,
                                          context=context or DEFAULT_CONTEXT, parent_checkpoint_id=parent,
                                          after_debate=after_debate, documents=documents, is_deliberation=deliberate,
-                                         join_turn=join_turn, angles=angles):
+                                         join_turn=join_turn, angles=angles, author=author):
                 kind = event["type"]
                 if kind == "start":
                     result.update({k: event[k] for k in ("parent_checkpoint_id", "parents", "new_thread", "turn_id")})
@@ -2162,6 +2168,7 @@ def models(
     table.add_column("Key", justify="center")
     table.add_column("Web search", justify="center")
     table.add_column("Effort", justify="left")
+    table.add_column("Tier")
     table.add_column("$ / 1M in · out", justify="right")
     for m in rows:
         name = m["name"] + (" [dim](legacy)[/dim]" if m["legacy"] else "")
@@ -2169,9 +2176,13 @@ def models(
         cost = f"{price['input']:g} · {price['output']:g}" if price else "[dim]–[/dim]"
         efforts = m.get("reasoning_efforts")
         effort = ", ".join(efforts) if efforts else ("[dim]not verified[/dim]" if efforts is None else "[dim]–[/dim]")
+        # The provider's own ranking (its models page); ★ the reviewer to suggest from the family.
+        tier = (m.get("tier") or "[dim]–[/dim]") + (" ★" if m.get("recommended_reviewer") else "")
         table.add_row(m["id"], name, "✓" if m["key_available"] else "[dim]–[/dim]",
-                      "✓" if m.get("native_search") else "[dim]–[/dim]", effort, cost)
+                      "✓" if m.get("native_search") else "[dim]–[/dim]", effort, tier, cost)
     console.print(table)
+    console.print("[dim]Tier: how each provider ranks its own models on its models page (top, high, mid, fast); "
+                  "★ the reviewer to suggest from each provider.[/dim]")
 
 
 @app.command()

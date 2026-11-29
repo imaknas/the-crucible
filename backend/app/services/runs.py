@@ -33,6 +33,10 @@ SYNTHESIS_ANSWERS_KEY = "crucible_synthesis_answers"
 # Which model each letter of a blind synthesis stands for, "A=model,B=model"
 # (arena.blind_labels); absent when the answers were shown by name.
 SYNTHESIS_LABELS_KEY = "crucible_synthesis_labels"
+# The model that wrote what a turn's answers review (arena.run_arena
+# ``author``), as the caller named it: a configurable string, so LangGraph
+# copies it into the turn's checkpoint metadata, where a later synthesis reads it.
+AUTHOR_KEY = "crucible_author"
 # Shared by every run of one turn (each model answering the same message), so
 # readers can group the replies to it even when they sit on different branches.
 TURN_ID_KEY = "crucible_turn_id"

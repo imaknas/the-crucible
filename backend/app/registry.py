@@ -205,7 +205,8 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "family": "anthropic",
         "id": "claude-fable-5-2",
         "name": "Claude Fable 5.2",
-        "desc": "Balanced",
+        # Above Opus 5.5 by Anthropic's own models page (catalog/data/positioning.json).
+        "desc": "Flagship",
         "limit": 700_000,  # 70% of 1M window
         "native_search": True,
     },
@@ -402,6 +403,16 @@ DEFAULT_ARENA_MODELS = ["gpt-6.2-sol", "claude-sonnet-5-5", "gemini-4-neon"]
 # from a family that isn't debating, so this list wants one more family than
 # the default debate has: Grok writes the map for the default three-family debate.
 REFEREE_MODELS = [*DEFAULT_ARENA_MODELS, "grok-4.7"]
+# The reviewer to suggest from each family, for a caller choosing reviewers
+# (MCP list_models, `crucible models`): the model its provider calls its most
+# capable (catalog/data/positioning.json, tier "top"). Policy on top of that
+# fact; tests/test_positioning.py keeps the two in step.
+REVIEWER_MODELS = {
+    "openai": "gpt-6.2-astra",
+    "anthropic": "claude-fable-5-2",
+    "google": "gemini-4-carbon",
+    "xai": "grok-4.7",
+}
 # Models used to summarise history when the context limit is hit: the first
 # offered one with an API key wins (a run may name another). Chosen with
 # recall on, as the app runs (experiments/NOTES.md, pilot 22): gpt-6-luna was
@@ -444,6 +455,23 @@ FAMILY_META: Dict[str, Dict[str, str]] = {
 }
 
 
+def family_of(model: str | None) -> Optional[str]:
+    """The family of a model id, of a provider's dated snapshot of one
+    ("claude-opus-5-5-20260921"), or a family named as itself ("anthropic");
+    None for anything else (a model this app doesn't know)."""
+    if not model:
+        return None
+    if model in FAMILY_META:
+        return model
+    cfg = MODEL_REGISTRY.get(model)
+    if cfg:
+        return str(cfg["family"])
+    base = listed_id(model, MODEL_REGISTRY)
+    if base and is_dated_snapshot(model, base):
+        return str(MODEL_REGISTRY[base]["family"])
+    return None
+
+
 def display_name(model_id: str | None) -> str:
     """
     Human-facing label for a model ID.
@@ -467,17 +495,6 @@ def display_name(model_id: str | None) -> str:
 
 # A synthesis lane has no family; it gets its own colour.
 SYNTHESIS_COLOR = "#8b5cf6"
-
-
-def family_of(model_id: Optional[str]) -> Optional[str]:
-    """The family of a registered model or of its dated snapshot, else None."""
-    if not model_id:
-        return None
-    cfg = MODEL_REGISTRY.get(model_id)
-    if cfg is None:
-        base = listed_id(model_id, MODEL_REGISTRY)
-        cfg = MODEL_REGISTRY.get(base) if base and is_dated_snapshot(model_id, base) else None
-    return cfg.get("family") if cfg else None
 
 
 def model_color(model_id: Optional[str], default: str = "#6366f1") -> str:

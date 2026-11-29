@@ -5,7 +5,7 @@ The backend installs a `crucible` command that can do everything the web UI does
 **Setup**
 
 ```bash
-uv run crucible models                     # model IDs, which have a key, web search and price (--all adds legacy ones)
+uv run crucible models                     # model IDs, which have a key, web search, how each provider ranks it (★ the reviewer to suggest) and price (--all adds legacy ones)
 uv run crucible keys                       # which provider keys are set (masked)
 uv run crucible keys --set OPENAI_API_KEY  # asks for the value without echoing; --unset removes one
 uv run crucible catalog-sync --probe none  # refresh the model catalog from the providers' APIs; probing (the default, --probe new) costs a few cents
@@ -37,6 +37,7 @@ uv run crucible check <issue_list_cp> --thread <thread_id>         # does each p
 - `--attach <file>` to put a file's text in this turn (`.pdf .txt .md .csv`), `--rag` to search the files uploaded to the thread, `-w` for web search;
 - `--system "<prompt>"` to send every model a system prompt (none by default; `debate` and `synthesize` take it too);
 - `--summarizer <model>` to choose who summarizes long history (default: the first summarizer model with a key);
+- `--author MODEL` (`arena`): the model that wrote what the answers review (a plan, a draft, code). It is left out of the default models, the synthesis is written by a model from another provider, and a note names any reviewer from the author's provider.
 - `--effort low|medium|high|max` (`chat`, `arena`, `debate`, `debates continue|redirect`, `synthesize`): how hard the answering models reason; `max` is each model's highest level. A model that doesn't take the level (`crucible models` shows which do; "not verified" until `catalog-sync --probe effort` has run) answers at its default, and the turn says so. High and max give a run three times its usual time limit.
 - `--angle MODEL=ANGLE` (`arena`, repeat it) or `--angle "<angle>"` (`chat`) to have a model answer from an angle, e.g. to review a plan from several sides. The message stays the same for every model; each answer says its angle, the synthesizer gets none, and `synthesize --mode issues` lists every problem raised with who raised it. A turn whose answers had different angles can't be voted on.
 

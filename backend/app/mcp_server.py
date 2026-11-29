@@ -32,7 +32,7 @@ from fastmcp.exceptions import ToolError
 from app.core import database as db
 from app.core.database import ThreadDocumentStore
 from app.core.schema import is_summary_message, summary_text
-from app.registry import display_name
+from app.registry import display_name, family_of
 from app.services import arena as arena_svc
 from app.services.referee import default_synthesizer
 from app.services import debate as debate_svc
@@ -151,10 +151,18 @@ async def _require_thread(thread_id: str) -> None:
 def list_models(include_legacy: bool = False) -> Dict[str, Any]:
     """The model ids the other tools take: {models: [{id, name, family,
     legacy, key_available, native_search, context_window, price_per_mtok:
-    {input, output, cached_input} | null}]}. Only models with
+    {input, output, cached_input} | null, reasoning_efforts, tier,
+    positioning, recommended_reviewer}]}. Only models with
     key_available=true can be called; native_search says which can use
     use_web_search; prices are USD per million tokens today. Never assume a
-    model is cheap from its name."""
+    model is cheap from its name.
+
+    To pick reviewers: `tier` is how the model's own provider ranks it on its
+    models page (top, high, mid, fast; null where the page says nothing),
+    `positioning` the provider's words {says, source, checked}, and
+    `recommended_reviewer` marks the one model per provider to suggest (its
+    "top"). Reviewers from providers other than the author's make errors
+    less correlated with it (invoke_arena `author`)."""
     models = [m for m in arena_svc.list_models() if include_legacy or not m["legacy"]]
     return {"models": models}
 
@@ -181,6 +189,7 @@ async def invoke_arena(
     reasoning_effort: Optional[str] = None,
     join_turn: Optional[str] = None,
     angles: Optional[Dict[str, str]] = None,
+    author: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Ask one or more models the same message in parallel: a chat turn (one
     model, synthesize=false), an arena turn, or a Deliberation; or, with
@@ -248,6 +257,7 @@ async def invoke_arena(
         reasoning_effort: How hard the answering models reason: low, medium, high or max (each model's highest; list_models shows which each takes). A model without that level answers at its default, with a notice. Default: each model's default.
         join_turn: Add `models` (required) to this answered turn of thread_id: its turn_id, or one of its replies' checkpoint_id (get_thread_tree shows both).
         angles: {model id: angle} for models of this turn: what each answers from (a focus such as "security" or "the case against it", 500 characters at most). Default: none.
+        author: When the answers review something a model wrote (a plan, a draft, code), that model's id (a provider's dated id or a provider name such as "anthropic" works too). It is left out of the default models, the default synthesizer comes from another provider, a later synthesize_answers of this turn does the same, and `warnings` names any reviewer or synthesizer from its provider. Named `models` are kept as given. Default: none.
     """
     if join_turn:
         if not thread_id:
@@ -274,14 +284,16 @@ async def invoke_arena(
                               "warnings": []}
     parents: Dict[str, str] = {}
     try:
-        resolved = arena_svc.resolve_models(models)
+        resolved = arena_svc.resolve_panel(models, author)
         synthesizes = synthesize and not deliberation and not join_turn
-        chosen_synth = (synthesizer or default_synthesizer(resolved)) if synthesizes else None
+        avoid = [f] if (f := family_of(author)) else []
+        chosen_synth = (synthesizer or default_synthesizer(resolved, avoid_families=avoid)) if synthesizes else None
         async with arena_svc.open_graph() as graph_app:
             async for event in arena_svc.run_arena(
                 graph_app, prompt, thread_id, models, _toggles(use_web_search, use_rag), chosen_synth,
                 context=context, parent_checkpoint_id=parent_checkpoint_id, after_debate=after_debate_session_id,
                 documents=documents, is_deliberation=deliberation, join_turn=join_turn, angles=angles,
+                author=author,
             ):
                 if event["type"] == "start":
                     result["new_thread"], result["turn_id"] = event["new_thread"], event["turn_id"]
