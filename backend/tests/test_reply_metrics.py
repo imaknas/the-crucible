@@ -231,3 +231,16 @@ def test_a_routed_reply_is_priced_as_the_model_that_answered():
     unknown = AIMessage(content="ok", name="gemini-3.5-flash", usage_metadata=usage,
                         response_metadata={"model_name": "something-new"})
     assert message_metrics(unknown, day="2026-11-10", prices=prices)["cost_usd"] == 1.5
+
+
+def test_a_searched_gemini_reply_is_priced_on_its_reported_input_not_its_total():
+    # Measured 2026-11-30 (gemini-4-hydrogen with Google Search): asked
+    # without streaming, Google reports the request as a 238-token prompt;
+    # streamed, LangChain sums the same 238 in but a total that still holds
+    # an intermediate 18,774-token count from the first chunks. The total is
+    # never used to price a reply.
+    summed = {"input_tokens": 238, "output_tokens": 1945, "total_tokens": 20086}
+    m = message_metrics(AIMessage(content="x", name="gemini-4-hydrogen", usage_metadata=summed,
+                                  response_metadata={"model_name": "gemini-4-hydrogen"}), day="2026-11-30")
+    assert m["input_tokens"] == 238
+    assert m["cost_usd"] == pytest.approx((238 * 1.50 + 1945 * 7.50) / 1_000_000)
