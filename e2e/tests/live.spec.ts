@@ -242,6 +242,7 @@ test.describe("live flows (scripted models)", () => {
   });
 
   test("continuing a clicked reply asks its model alone, and the selection stays as set", async ({ page }) => {
+    test.slow(); // three turns and a trip to the tree: past 45 s on a loaded machine
     const sent: { model?: string; message?: string }[] = [];
     page.on("websocket", (ws) => {
       if (!/\/ws\/thread/.test(ws.url())) return;
