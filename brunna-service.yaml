@@ -4,7 +4,7 @@ name: the-crucible
 what: "Ask OpenAI, Anthropic, Google and xAI models the same question side by side, branch the conversation, synthesize, review and check their answers, and run structured debates between them"
 interface: 1
 setup:
-- uv --directory backend sync --frozen --no-dev
+- uv --directory backend sync --frozen --no-dev --compile-bytecode
 cli:
   run: uv --directory backend run --no-sync crucible
 mcp:
