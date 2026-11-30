@@ -5,13 +5,17 @@ what a client or a platform waits for one call (brunna forwards one for at
 most 900 s), and a client that waits on each call runs calls one after
 another. A job runs the same tool body as a task of the server process
 (services/live.RunRegistry, keyed by job id), so the start returns at once
-with an id, several jobs run side by side, and ``job_status`` / ``job_result``
-read it later.
+with an id, several jobs run side by side, and ``job_status`` /
+``job_result`` read it later.
 
-A job belongs to the process that runs it: its status and result live in
-that process's memory, and when the process ends (its client's session
-ends) running jobs are cancelled, each settling what it stored (a debate
-is left interrupted). What a job wrote (threads, debates) stays in the
+A job runs in the process that started it, but its record (status, then
+result or error) is kept in the database (core/database.JobRows), so any
+server on the same data can answer for it: the next session's, or the one
+that took over when this one was drained for an update. The running
+process beats a heartbeat into the record; a record still "running" whose
+heartbeat has stopped belongs to a process that ended before the job did,
+and is reported as "lost". A cancel asked of another process is a flag its
+heartbeat picks up. What a job wrote (threads, debates) stays in the
 database either way.
 """
 
@@ -22,11 +26,18 @@ from contextvars import ContextVar
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 
+from app.services.caller import current_caller
 from app.services.live import LiveRun, RunRegistry
 
 log = logging.getLogger(__name__)
 
-RUNNING, DONE, FAILED, CANCELLED = "running", "done", "failed", "cancelled"
+RUNNING, DONE, FAILED, CANCELLED, LOST = "running", "done", "failed", "cancelled", "lost"
+# How often a running job's process says it is alive, and how long a
+# silence means it is gone.
+BEAT_S = 20
+LOST_AFTER_S = 90
+# Finished records kept this long.
+KEEP_S = 7 * 24 * 3600
 
 # Set inside a job's task: a tool body that waits on models may give them
 # longer, since no client is waiting on the call.
@@ -35,122 +46,168 @@ _in_job: ContextVar[bool] = ContextVar("crucible_in_job", default=False)
 
 def in_job() -> bool:
     return _in_job.get()
-# Finished jobs kept for job_result, oldest dropped first.
-KEEP_FINISHED = 200
-
-
-class JobState:
-    """One job's record (a live.RunState): what it runs, its status and,
-    once finished, its result or error."""
-
-    def __init__(self, job_id: str, tool: str, arguments: Dict[str, Any], clock: Callable[[], float] = time.time):
-        self.job_id, self.tool, self.arguments = job_id, tool, arguments
-        self.status = RUNNING
-        self.result: Optional[Any] = None
-        self.error: Optional[str] = None
-        self._clock = clock
-        self.started_at = clock()
-        self.finished_at: Optional[float] = None
-
-    def record(self, frame: Dict[str, Any]) -> None:
-        pass  # a job's caller polls; nothing streams
-
-    def resume(self) -> Optional[Dict[str, Any]]:
-        return None
-
-    def finish(self, status: str, result: Any = None, error: Optional[str] = None) -> None:
-        self.status, self.result, self.error = status, result, error
-        self.finished_at = self._clock()
-
-    def view(self) -> Dict[str, Any]:
-        """What job_status answers: small, never the result itself."""
-        end = self.finished_at or self._clock()
-        return {
-            "job_id": self.job_id,
-            "tool": self.tool,
-            "status": self.status,
-            "elapsed_s": round(end - self.started_at, 1),
-            "error": self.error,
-            # The thread it works on, when the call named one.
-            "thread_id": self.arguments.get("thread_id"),
-            "session_id": self.arguments.get("session_id"),
-        }
 
 
 class JobNotFound(ValueError):
     pass
 
 
-class Jobs:
-    """This process's jobs. ``tools`` maps the tool names a job may run to
-    their bodies (async functions taking the tool's arguments); a body that
-    raises fails its job with the message."""
+def view(record: Dict[str, Any], now: float) -> Dict[str, Any]:
+    """What job_status answers: small, never the result itself."""
+    status = record["status"]
+    error = record.get("error")
+    if status == RUNNING and now - record.get("heartbeat_at", now) > LOST_AFTER_S:
+        status = LOST
+        error = ("The server process running it ended before it finished; what it wrote so far is in its "
+                 "thread or debate (a debate is left interrupted: continue_debate resumes it).")
+    end = record.get("finished_at") or now
+    arguments = record.get("arguments") or {}
+    return {
+        "job_id": record["job_id"],
+        "tool": record["tool"],
+        "status": status,
+        "elapsed_s": round(end - record["started_at"], 1),
+        "error": error,
+        # The thread or debate it works on, when the call named one.
+        "thread_id": arguments.get("thread_id"),
+        "session_id": arguments.get("session_id"),
+    }
 
-    def __init__(self, tools: Dict[str, Callable[..., Awaitable[Any]]], registry: Optional[RunRegistry] = None,
-                 clock: Callable[[], float] = time.time):
+
+class _State:
+    """A job's live.RunState: nothing streams from a job."""
+
+    def record(self, frame: Dict[str, Any]) -> None:
+        pass
+
+    def resume(self) -> Optional[Dict[str, Any]]:
+        return None
+
+
+class Jobs:
+    """This process's jobs, recorded in ``store`` (core/database.JobRows).
+    ``tools`` maps the tool names a job may run to their bodies (async
+    functions taking the tool's arguments); a body that raises fails its job
+    with the message."""
+
+    def __init__(self, tools: Dict[str, Callable[..., Awaitable[Any]]], store: Any = None,
+                 registry: Optional[RunRegistry] = None, clock: Callable[[], float] = time.time,
+                 beat_s: float = BEAT_S):
+        if store is None:
+            from app.core.database import JobRows
+
+            store = JobRows()
         self.tools = tools
+        self.store = store
         self.registry = registry or RunRegistry()
         self._clock = clock
-        self._jobs: Dict[str, JobState] = {}
+        self._beat_s = beat_s
+        self.owner = uuid4().hex
+        self._records: Dict[str, Dict[str, Any]] = {}
+        self._beat: Optional[asyncio.Task] = None
 
-    def start(self, tool: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    async def _save(self, record: Dict[str, Any]) -> None:
+        # Off the event loop: another run here may be mid-commit (arena.open_graph).
+        await asyncio.to_thread(self.store.save, dict(record))
+
+    async def start(self, tool: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if tool not in self.tools:
             raise ValueError(f"A job runs one of: {', '.join(sorted(self.tools))}; not {tool!r}.")
         arguments = dict(arguments or {})
-        job_id = f"job-{uuid4().hex[:12]}"
-        state = JobState(job_id, tool, arguments, self._clock)
-        self._jobs[job_id] = state
+        now = self._clock()
+        record = {"job_id": f"job-{uuid4().hex[:12]}", "tool": tool, "arguments": arguments, "status": RUNNING,
+                  "result": None, "error": None, "caller": current_caller(), "owner": self.owner,
+                  "started_at": now, "finished_at": None, "heartbeat_at": now}
+        await asyncio.to_thread(self.store.forget_before, now - KEEP_S)
+        await self._save(record)
+        self._records[record["job_id"]] = record
         body = self.tools[tool]
+
+        async def finish(status: str, result: Any = None, error: Optional[str] = None) -> None:
+            record.update(status=status, result=result, error=error, finished_at=self._clock(),
+                          heartbeat_at=self._clock())
+            await asyncio.shield(self._save(record))
 
         async def run(_run: LiveRun) -> None:
             _in_job.set(True)
             try:
-                state.finish(DONE, result=await body(**arguments))
+                result = await body(**arguments)
             except asyncio.CancelledError:
-                state.finish(CANCELLED, error="cancelled")
+                await finish(CANCELLED, error="cancelled")
                 raise
             except TypeError as e:
-                state.finish(FAILED, error=f"Arguments don't fit {tool}: {e}")
+                await finish(FAILED, error=f"Arguments don't fit {tool}: {e}")
             except Exception as e:
                 # The tool's own errors (a ToolError) are the caller's to read;
                 # anything else is kept in the log with where it came from.
                 if e.__class__.__name__ != "ToolError":
-                    log.exception("[Jobs] %s %s failed", tool, job_id)
-                state.finish(FAILED, error=str(e) or e.__class__.__name__)
+                    log.exception("[Jobs] %s %s failed", tool, record["job_id"])
+                await finish(FAILED, error=str(e) or e.__class__.__name__)
+            else:
+                await finish(DONE, result=result)
 
-        self.registry.start(job_id, state, run)
-        self._forget_old()
-        return state.view()
+        self.registry.start(record["job_id"], _State(), run)
+        self._ensure_heartbeat()
+        return view(record, self._clock())
 
-    def get(self, job_id: str) -> JobState:
-        if job_id not in self._jobs:
-            raise JobNotFound(
-                f"No job {job_id} in this server. A job lives in the server process that started it, "
-                "which ends with its client's session; what it wrote is still in the thread or debate."
-            )
-        return self._jobs[job_id]
+    async def get(self, job_id: str) -> Dict[str, Any]:
+        """The job's record: this process's when it runs here, else the database's."""
+        if job_id in self._records:
+            return self._records[job_id]
+        record = await asyncio.to_thread(self.store.get, job_id)
+        if record is None:
+            raise JobNotFound(f"No job {job_id}. Finished jobs are kept for a week.")
+        return record
 
-    async def wait(self, job_id: str, seconds: float) -> JobState:
-        """The job, after waiting up to ``seconds`` for it to finish."""
-        state = self.get(job_id)
+    async def status(self, job_id: str, wait_s: float = 0) -> Dict[str, Any]:
+        """The job's view, after waiting up to ``wait_s`` for it to finish."""
+        deadline = self._clock() + max(0.0, wait_s)
         live = self.registry.live(job_id)
-        if live and seconds > 0:
-            await asyncio.wait([run.task for run in live], timeout=seconds)
-        return state
+        if live and wait_s > 0:
+            await asyncio.wait([run.task for run in live], timeout=wait_s)
+        record = await self.get(job_id)
+        # Running in another process: read again until it finishes or time is up.
+        while not live and view(record, self._clock())["status"] == RUNNING and self._clock() < deadline:
+            await asyncio.sleep(min(1.0, max(0.0, deadline - self._clock())))
+            record = await self.get(job_id)
+        return view(record, self._clock())
 
-    async def cancel(self, job_id: str) -> JobState:
-        state = self.get(job_id)
-        await self.registry.cancel(job_id)
-        return state
+    async def cancel(self, job_id: str) -> Dict[str, Any]:
+        if self.registry.live(job_id):
+            await self.registry.cancel(job_id)
+        else:
+            record = await self.get(job_id)
+            if record["status"] == RUNNING:
+                # Another process runs it: its heartbeat picks this up.
+                await asyncio.to_thread(self.store.request_cancel, job_id)
+        return await self.status(job_id)
 
-    def list(self) -> List[Dict[str, Any]]:
-        return [s.view() for s in sorted(self._jobs.values(), key=lambda s: -s.started_at)]
+    async def list(self) -> List[Dict[str, Any]]:
+        """The calling project's jobs, newest first."""
+        records = await asyncio.to_thread(self.store.for_caller, current_caller())
+        now = self._clock()
+        return [view(self._records.get(r["job_id"], r), now) for r in records]
+
+    def _ensure_heartbeat(self) -> None:
+        if self._beat is None or self._beat.done():
+            self._beat = asyncio.create_task(self._heartbeat())
+
+    async def _heartbeat(self) -> None:
+        while True:
+            await asyncio.sleep(self._beat_s)
+            running = [job_id for job_id in self._records if self.registry.live(job_id)]
+            if not running:
+                continue
+            try:
+                stop = await asyncio.to_thread(self.store.beat, running, self._clock())
+            except Exception:
+                log.exception("[Jobs] heartbeat failed")
+                continue
+            for job_id in stop:
+                await self.registry.cancel(job_id)
 
     async def close(self) -> None:
         """The process is ending: cancel what still runs, letting each settle."""
         await self.registry.close()
-
-    def _forget_old(self) -> None:
-        finished = sorted((s for s in self._jobs.values() if s.status != RUNNING), key=lambda s: s.finished_at or 0)
-        for state in finished[: max(0, len(finished) - KEEP_FINISHED)]:
-            self._jobs.pop(state.job_id, None)
+        if self._beat is not None:
+            self._beat.cancel()

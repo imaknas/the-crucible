@@ -54,8 +54,7 @@ async def _lifespan(_server):
     try:
         yield {}
     finally:
-        logging.getLogger(__name__).info("[MCP] shutting down; cancelling %d running job(s)",
-                                         sum(1 for j in JOBS.list() if j["status"] == "running"))
+        logging.getLogger(__name__).info("[MCP] shutting down; stopping this server's running jobs")
         # Shutdown runs inside a cancelled scope: shielded, the jobs get to
         # settle what they stored instead of being cut off mid-cleanup.
         with anyio.CancelScope(shield=True):
@@ -1469,9 +1468,10 @@ async def start_job(tool: str, arguments: Optional[Dict[str, Any]] = None) -> Di
     with job_status and job_result. Jobs run side by side, so start several
     (e.g. one invoke_arena per review angle) and collect them, instead of
     waiting minutes on each call in turn. A job runs the tool exactly as
-    calling it would, with the same arguments and result. It lives in this
-    server process: if your session ends, running jobs are cancelled (what
-    they wrote stays in their thread or debate). The tools a job runs:
+    calling it would, with the same arguments and result. It runs in this
+    server process, and its status and result are kept with the data, so a
+    later session can still read them; if this server ends first, a running
+    job is reported "lost" (what it wrote stays in its thread or debate). The tools a job runs:
     invoke_arena, synthesize_answers, list_answer_components, review_answers,
     check_issues, run_debate, continue_debate, redirect_debate,
     synthesize_debate, replay_case, summarize_subtree.
@@ -1481,7 +1481,7 @@ async def start_job(tool: str, arguments: Optional[Dict[str, Any]] = None) -> Di
         arguments: That tool's arguments, as you would pass them to it.
     """
     try:
-        return JOBS.start(tool, arguments)
+        return await JOBS.start(tool, arguments)
     except ValueError as e:
         raise _tool_error(e)
 
@@ -1490,7 +1490,8 @@ async def start_job(tool: str, arguments: Optional[Dict[str, Any]] = None) -> Di
 @_quiet
 async def job_status(job_id: str, wait_seconds: float = 0) -> Dict[str, Any]:
     """A job's status: {job_id, tool, status: running | done | failed |
-    cancelled, elapsed_s, error, thread_id, session_id}. Never the result
+    cancelled | lost (the server running it ended first), elapsed_s, error,
+    thread_id, session_id}. Never the result
     itself: job_result returns that once the status is done.
 
     Args:
@@ -1498,10 +1499,9 @@ async def job_status(job_id: str, wait_seconds: float = 0) -> Dict[str, Any]:
         wait_seconds: Wait up to this long (at most 60) for the job to finish before answering. Default: answer at once.
     """
     try:
-        state = await JOBS.wait(job_id, min(max(wait_seconds, 0), MAX_WAIT_S))
+        return await JOBS.status(job_id, min(max(wait_seconds, 0), MAX_WAIT_S))
     except ValueError as e:
         raise _tool_error(e)
-    return state.view()
 
 
 @mcp.tool()
@@ -1517,14 +1517,15 @@ async def job_result(job_id: str) -> Dict[str, Any]:
         job_id: From start_job.
     """
     try:
-        state = JOBS.get(job_id)
+        status = await JOBS.status(job_id)
+        record = await JOBS.get(job_id)
     except ValueError as e:
         raise _tool_error(e)
-    if state.status == "running":
-        raise ToolError(f"Job {job_id} is still running ({state.view()['elapsed_s']} s); ask job_status.")
-    if state.status != "done":
-        raise ToolError(f"Job {job_id} {state.status}: {state.error}")
-    return {**state.view(), "result": state.result}
+    if status["status"] == "running":
+        raise ToolError(f"Job {job_id} is still running ({status['elapsed_s']} s); ask job_status.")
+    if status["status"] != "done":
+        raise ToolError(f"Job {job_id} {status['status']}: {status['error']}")
+    return {**status, "result": record.get("result")}
 
 
 @mcp.tool()
@@ -1538,17 +1539,18 @@ async def cancel_job(job_id: str) -> Dict[str, Any]:
         job_id: From start_job.
     """
     try:
-        return (await JOBS.cancel(job_id)).view()
+        return await JOBS.cancel(job_id)
     except ValueError as e:
         raise _tool_error(e)
 
 
 @mcp.tool()
 @_quiet
-def list_jobs() -> Dict[str, Any]:
-    """This server's jobs, newest first: {jobs: [{job_id, tool, status,
-    elapsed_s, error, thread_id, session_id}]}."""
-    return {"jobs": JOBS.list()}
+async def list_jobs() -> Dict[str, Any]:
+    """Your project's jobs (the last 50), newest first: {jobs: [{job_id,
+    tool, status, elapsed_s, error, thread_id, session_id}]}. status "lost":
+    the server running it ended before it finished."""
+    return {"jobs": await JOBS.list()}
 
 
 if __name__ == "__main__":

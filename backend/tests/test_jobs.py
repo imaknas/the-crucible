@@ -152,3 +152,75 @@ async def test_a_server_stopped_mid_debate_leaves_it_interrupted_not_running(tmp
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+# ─── Another server on the same data ─────────────────────────────
+
+
+def _jobs(**kw):
+    from app.services.jobs import Jobs
+
+    async def wait(seconds: float, answer: str = "done"):
+        await asyncio.sleep(seconds)
+        return {"answer": answer}
+
+    return Jobs({"wait": wait}, **kw)
+
+
+@pytest.mark.asyncio
+async def test_another_server_answers_for_a_job_it_did_not_run():
+    here, there = _jobs(), _jobs()
+    job = await here.start("wait", {"seconds": 0.5})
+    assert (await there.status(job["job_id"]))["status"] == "running"
+    # It waits for the other server's job too, reading the record.
+    assert (await there.status(job["job_id"], wait_s=5))["status"] == "done"
+    assert (await there.get(job["job_id"]))["result"] == {"answer": "done"}
+    await here.close()
+
+
+@pytest.mark.asyncio
+async def test_a_job_whose_server_stopped_beating_is_lost():
+    from app.core.database import JobRows
+    from app.services.jobs import LOST_AFTER_S
+
+    later = time.time() + LOST_AFTER_S + 1
+    here = _jobs()
+    job = await here.start("wait", {"seconds": 30})
+    there = _jobs(clock=lambda: later)
+    seen = await there.status(job["job_id"])
+    assert seen["status"] == "lost" and "ended before it finished" in seen["error"]
+    await here.close()
+    assert JobRows().get(job["job_id"])["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_asked_of_another_server_reaches_it():
+    here, there = _jobs(beat_s=0.2), _jobs()
+    job = await here.start("wait", {"seconds": 30})
+    await there.cancel(job["job_id"])
+    for _ in range(50):
+        if (await there.status(job["job_id"]))["status"] != "running":
+            break
+        await asyncio.sleep(0.1)
+    assert (await there.status(job["job_id"]))["status"] == "cancelled"
+    await here.close()
+
+
+@pytest.mark.asyncio
+async def test_a_project_lists_its_own_jobs_only():
+    from app.services.caller import PLATFORM
+
+    jobs = _jobs()
+    token = set_caller("notes-app", PLATFORM)
+    try:
+        mine = await jobs.start("wait", {"seconds": 0})
+    finally:
+        reset_caller(token)
+    token = set_caller("other-app", PLATFORM)
+    try:
+        theirs = await jobs.start("wait", {"seconds": 0})
+        listed = {j["job_id"] for j in await jobs.list()}
+    finally:
+        reset_caller(token)
+    assert theirs["job_id"] in listed and mine["job_id"] not in listed
+    await jobs.close()

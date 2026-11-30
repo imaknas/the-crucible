@@ -113,6 +113,11 @@ def init_db():
         )
     """)
 
+    # MCP jobs (services/jobs.py): a long tool call run as a task of one
+    # server process, kept here so any process on this data can say how it
+    # went (a server drained for an update, the next session's server).
+    conn.execute(JOBS_TABLE)
+
     # A person's vote on one turn's answers (services/votes.py): the best
     # answer, a tie or "all bad", read blind or not. One per turn; voting
     # again replaces it. Deleted with the thread.
@@ -595,6 +600,90 @@ def list_issue_checks(thread_id: str) -> list[dict]:
     finally:
         conn.close()
     return [json.loads(r[0]) for r in rows]
+
+
+JOBS_TABLE = """
+    CREATE TABLE IF NOT EXISTS jobs (
+        job_id TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        caller TEXT,
+        status TEXT NOT NULL,
+        started_at REAL NOT NULL,
+        heartbeat_at REAL NOT NULL,
+        cancel_requested INTEGER NOT NULL DEFAULT 0
+    )
+"""
+
+
+class JobRows:
+    """The jobs table (services/jobs.py). Blocking: call from async code
+    through asyncio.to_thread. A job may be the first thing a server does on
+    its data, so writing makes sure the table is there."""
+
+    def save(self, record: dict) -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(JOBS_TABLE)
+            conn.execute(
+                "INSERT INTO jobs (job_id, data, owner, caller, status, started_at, heartbeat_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(job_id) DO UPDATE SET data = excluded.data, "
+                "status = excluded.status, heartbeat_at = excluded.heartbeat_at",
+                (record["job_id"], json.dumps(record), record["owner"], record.get("caller"), record["status"],
+                 record["started_at"], record["heartbeat_at"]),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def get(self, job_id: str) -> Optional[dict]:
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT data, heartbeat_at FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+        finally:
+            conn.close()
+        return {**json.loads(row[0]), "heartbeat_at": row[1]} if row else None
+
+    def for_caller(self, caller: Optional[str], limit: int = 50) -> list[dict]:
+        conn = get_db_connection()
+        try:
+            rows = conn.execute(
+                "SELECT data, heartbeat_at FROM jobs WHERE caller IS ? ORDER BY started_at DESC LIMIT ?", (caller, limit)
+            ).fetchall()
+        finally:
+            conn.close()
+        return [{**json.loads(d), "heartbeat_at": h} for d, h in rows]
+
+    def beat(self, job_ids: Sequence[str], now: float) -> list[str]:
+        """Mark these running jobs alive; returns those asked to stop."""
+        if not job_ids:
+            return []
+        conn = get_db_connection()
+        try:
+            marks = ",".join("?" * len(job_ids))
+            conn.execute(f"UPDATE jobs SET heartbeat_at = ? WHERE job_id IN ({marks})", (now, *job_ids))
+            conn.commit()
+            return [r[0] for r in conn.execute(
+                f"SELECT job_id FROM jobs WHERE cancel_requested = 1 AND job_id IN ({marks})", tuple(job_ids))]
+        finally:
+            conn.close()
+
+    def request_cancel(self, job_id: str) -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute("UPDATE jobs SET cancel_requested = 1 WHERE job_id = ?", (job_id,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def forget_before(self, when: float) -> None:
+        conn = get_db_connection()
+        try:
+            conn.execute(JOBS_TABLE)
+            conn.execute("DELETE FROM jobs WHERE status != 'running' AND started_at < ?", (when,))
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def stored_call_records() -> list[tuple[str, str, dict]]:
