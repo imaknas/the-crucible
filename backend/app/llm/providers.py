@@ -138,9 +138,37 @@ class OpenAIProvider:
         return llm.bind_tools([{"type": "web_search_preview"}])
 
 
+# The Anthropic API needs max_tokens, and LangChain sends 4,096 for a model
+# it has no profile of. That counts thinking and server-tool turns too: a
+# Fable 5.2 review at high effort with web search spent it all on searching
+# and thinking and stopped (max_tokens) before writing a word, at $0.50.
+# The model's own output limit from the catalog, but no more than the
+# Anthropic SDK lets a non-streamed call ask for (helpers call without
+# streaming; above about 21,333 tokens it refuses).
+ANTHROPIC_MAX_TOKENS = 20_000
+
+
 class AnthropicProvider:
+    def __init__(self, catalog: Optional[Callable[[], Mapping[str, Any]]] = None):
+        # What the catalog knows about each model; the committed catalog by default.
+        self._catalog = catalog
+
+    def _entry(self, model_id: str) -> Any:
+        if self._catalog is None:
+            from app.catalog import load_catalog
+
+            return load_catalog().get(model_id)
+        return self._catalog().get(model_id)
+
+    def max_tokens(self, model_id: str) -> Optional[int]:
+        entry = self._entry(model_id)
+        limit = getattr(entry, "output_limit", None) if entry else None
+        return min(limit, ANTHROPIC_MAX_TOKENS) if limit else None
+
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
-        return _caching_chat_anthropic()(model=model_id, **_key("api_key", api_key), **_effort(effort))
+        limit = self.max_tokens(model_id)
+        return _caching_chat_anthropic()(model=model_id, **_key("api_key", api_key), **_effort(effort),
+                                         **({"max_tokens": limit} if limit else {}))
 
     def with_web_search(self, llm: Any) -> Runnable:
         # Models without code execution (e.g. Haiku 4.5) reject the dynamic-
