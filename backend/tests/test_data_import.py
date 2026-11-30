@@ -98,3 +98,12 @@ async def test_while_an_import_runs_this_installation_opens_no_graph(tmp_path):
     await _old_installation(old)
     import_data(source_of(str(old)), new)
     assert sorted(os.listdir(tmp_path / "new")) == ["checkpoints.sqlite", "chroma_db", "uploads"]
+
+
+def test_the_committed_sample_imports_with_what_brunna_expects(tmp_path):
+    # tests/fixtures/import-sample (make_import_sample.py): brunna's import
+    # check runs on it and compares these numbers.
+    sample = os.path.join(os.path.dirname(__file__), "fixtures", "import-sample")
+    copied = import_data(source_of(sample), source_of(str(tmp_path / "fresh")))
+    assert copied == {"database": {"threads": 3, "debates": 1}, "uploads": 2, "index": True}
+    assert not os.path.exists(os.path.join(sample, ".env"))

@@ -30,3 +30,8 @@ ruff_*.txt
 
 # Test cache
 .pytest_cache/
+
+# The made-up old data folder brunna's import check uses (tests/fixtures/make_import_sample.py).
+!tests/fixtures/import-sample/checkpoints.sqlite
+!tests/fixtures/import-sample/uploads/
+!tests/fixtures/import-sample/chroma_db/

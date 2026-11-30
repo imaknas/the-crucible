@@ -56,3 +56,5 @@ backend/experiments/.calibration-cache.json
 backend/experiments/.replay-cache/
 # Requests a provider rejected during an experiment, for local inspection
 backend/experiments/.failures/
+# The made-up old data folder brunna's import check uses.
+!backend/tests/fixtures/import-sample/checkpoints.sqlite
