@@ -1,5 +1,5 @@
-# What The Crucible offers as a brunna service (service-manifest v2: v1 plus import).
-v: 2
+# What The Crucible offers as a brunna service (service-manifest v3: needs brunna v0.27.0 or later).
+v: 3
 name: the-crucible
 what: "Ask OpenAI, Anthropic, Google and xAI models the same question side by side, branch the conversation, synthesize, review and check their answers, and run structured debates between them"
 interface: 1
@@ -47,3 +47,8 @@ data:
 import:
   run: uv --directory backend run --no-sync crucible import-data --yes --format json
   what: "the conversations, debates, votes, saved cases, uploads and search index from a copy used on its own"
+# A session's server moves to a new version without a restart: on
+# brunna's drain notice it takes no new jobs, finishes what it holds and
+# exits (services/drain.py); jobs are in the database, so the new server
+# answers for them.
+drain: true

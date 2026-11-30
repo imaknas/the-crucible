@@ -206,6 +206,10 @@ class Jobs:
             for job_id in stop:
                 await self.registry.cancel(job_id)
 
+    def running(self) -> int:
+        """How many of this process's jobs still run."""
+        return sum(1 for job_id in self._records if self.registry.live(job_id))
+
     async def close(self) -> None:
         """The process is ending: cancel what still runs, letting each settle."""
         await self.registry.close()

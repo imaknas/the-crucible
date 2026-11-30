@@ -24,13 +24,15 @@ import inspect
 import logging
 import os
 import sys
-from contextlib import asynccontextmanager
+import threading
+from contextlib import asynccontextmanager, contextmanager
 
 import anyio
 from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
 
 from fastmcp import FastMCP
+from mcp import types as mcp_types
 from fastmcp.exceptions import ToolError
 
 from app.core import database as db
@@ -38,6 +40,7 @@ from app.core.database import ThreadDocumentStore
 from app.core.schema import is_summary_message, summary_text
 from app.registry import display_name, family_of
 from app.services import arena as arena_svc
+from app.services.drain import METHOD as DRAIN_METHOD, Drain
 from app.services.jobs import Jobs, in_job
 from app.services.referee import default_synthesizer
 from app.services import debate as debate_svc
@@ -65,19 +68,36 @@ async def _lifespan(_server):
 mcp = FastMCP("The Crucible", lifespan=_lifespan)
 
 
+# Tool calls running now: a server draining for a new version waits for them.
+_IN_FLIGHT = [0]
+_IN_FLIGHT_LOCK = threading.Lock()
+
+
+@contextmanager
+def _in_flight():
+    with _IN_FLIGHT_LOCK:
+        _IN_FLIGHT[0] += 1
+    try:
+        yield
+    finally:
+        with _IN_FLIGHT_LOCK:
+            _IN_FLIGHT[0] -= 1
+
+
 def _quiet(fn):
-    """Keep any stray print() off stdout, which is the stdio transport."""
+    """Keep any stray print() off stdout, which is the stdio transport, and
+    count the call while it runs."""
     if inspect.iscoroutinefunction(fn):
 
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):
-            with arena_svc.stdout_to_stderr():
+            with _in_flight(), arena_svc.stdout_to_stderr():
                 return await fn(*args, **kwargs)
     else:
 
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
-            with arena_svc.stdout_to_stderr():
+            with _in_flight(), arena_svc.stdout_to_stderr():
                 return fn(*args, **kwargs)
 
     return wrapper
@@ -1455,6 +1475,22 @@ JOBS = Jobs({fn.__name__: fn for fn in (
     invoke_arena, synthesize_answers, list_answer_components, review_answers, check_issues, run_debate,
     continue_debate, redirect_debate, synthesize_debate, replay_case, summarize_subtree,
 )})
+# brunna's notice that a newer version took over (services/drain.py): take
+# no new jobs, finish what is held, then exit. What is held: tool calls in
+# flight (this notice's own handling isn't one), jobs, late answers.
+DRAIN = Drain(lambda: _IN_FLIGHT[0] + JOBS.running() + LATE.running)
+
+
+class _DrainParams(mcp_types.NotificationParams):
+    v: int = 1
+
+
+async def _on_drain(_ctx, _params) -> None:
+    DRAIN.begin()
+
+
+mcp._mcp_server.add_notification_handler(DRAIN_METHOD, _DrainParams, _on_drain)
+
 # job_status waits at most this long: a platform may forward one call at a
 # time, and a waiting status call would hold the others.
 MAX_WAIT_S = 60
@@ -1480,6 +1516,9 @@ async def start_job(tool: str, arguments: Optional[Dict[str, Any]] = None) -> Di
         tool: The tool to run, e.g. "invoke_arena".
         arguments: That tool's arguments, as you would pass them to it.
     """
+    if DRAIN.draining:
+        raise ToolError("This server is being replaced by a newer version and takes no new jobs; "
+                        "start it again, and the new server runs it.")
     try:
         return await JOBS.start(tool, arguments)
     except ValueError as e:
@@ -1585,4 +1624,13 @@ if __name__ == "__main__":
 
     atexit.register(debate_svc.settle_held_claims)
     signal.signal(signal.SIGTERM, _terminated)
+    def _drained():
+        # Idle by now, so nothing is cut off. Leave at once: a normal exit
+        # waits for the thread reading stdin, which the client keeps open.
+        debate_svc.settle_held_claims()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
+
+    DRAIN.exit = _drained
     mcp.run()
