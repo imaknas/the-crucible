@@ -6,6 +6,7 @@ point, a tagged synthesis) exists for every client at once.
 """
 
 import asyncio
+import logging
 import re
 import sys
 from contextlib import asynccontextmanager, redirect_stdout
@@ -53,34 +54,72 @@ ARENA_TIMEOUT_SECONDS = 300
 JOB_ARENA_TIMEOUT_SECONDS = 3 * ARENA_TIMEOUT_SECONDS
 
 
+log = logging.getLogger(__name__)
+
+# How long a kept call may run, counted from the start of its turn: a call
+# that hangs (a provider connection that never answers or closes) would
+# otherwise be held for good, and a draining server waits for it.
+LATE_LIMIT_SECONDS = 30 * 60
+
+
 class LateAnswers:
     """Model calls an arena turn stopped waiting for, kept running.
 
     A call can't be stopped half way (it runs on a worker thread), so the
     provider bills it to the end either way; kept, its reply is written into
     the turn it belongs to when it arrives, with its cost, instead of being
-    thrown away. Holds the tasks (an unreferenced task may be collected) for
-    the process that owns them: ``close`` cancels what is still running when
-    that process ends."""
+    thrown away. A kept call still running ``limit_s`` after its turn
+    started is stopped, and writes nothing. Holds the tasks (an
+    unreferenced task may be collected) for the process that owns them:
+    ``close`` cancels what is still running when that process ends."""
 
-    def __init__(self) -> None:
+    def __init__(self, limit_s: Optional[float] = None) -> None:
+        self.limit_s = limit_s
         self._tasks: set = set()
         self._kept: list = []
 
-    def keep(self, tasks) -> None:
-        for task in tasks:
+    @property
+    def limit_seconds(self) -> float:
+        # Read at call time, like ARENA_TIMEOUT_SECONDS.
+        return LATE_LIMIT_SECONDS if self.limit_s is None else self.limit_s
+
+    def left(self, started: float) -> float:
+        """Seconds a call of a turn started at ``started`` (loop time) may
+        still run once kept."""
+        return started + self.limit_seconds - asyncio.get_running_loop().time()
+
+    def keep(self, tasks: Dict[str, "asyncio.Task"], started: float) -> None:
+        """Keep each model's task until it ends or the limit is reached."""
+        loop = asyncio.get_running_loop()
+        left = max(0.0, self.left(started))
+        for model, task in tasks.items():
             self._tasks.add(task)
-            self._kept.append(task)
+            self._kept.append((model, task))
             task.add_done_callback(self._tasks.discard)
+            timer = loop.call_later(left, self._stop, model, task)
+            task.add_done_callback(lambda _t, timer=timer: timer.cancel())
+
+    def _stop(self, model: str, task: "asyncio.Task") -> None:
+        if not task.done():
+            log.warning("[Arena] %s still answering %.0f s after its turn started: stopped", model, self.limit_seconds)
+            task.cancel()
 
     async def settle(self) -> List[Dict[str, Any]]:
         """Wait for every kept call and return how each ended: its ``end``
-        event ({model, content, checkpoint_id, error, metrics, …}). For a
-        process that ends with its command (the CLI): it waits rather than
-        throw away an answer it is paying for."""
+        event ({model, content, checkpoint_id, error, metrics, …}), or for
+        one stopped at the limit an ``end`` with that error. For a process
+        that ends with its command (the CLI): it waits rather than throw
+        away an answer it is paying for."""
         kept, self._kept = self._kept, []
-        results = await asyncio.gather(*kept, return_exceptions=True)
-        return [r for r in results if isinstance(r, dict)]
+        results = await asyncio.gather(*(t for _, t in kept), return_exceptions=True)
+        ended = []
+        for (model, _), r in zip(kept, results):
+            if isinstance(r, dict):
+                ended.append(r)
+            elif isinstance(r, asyncio.CancelledError):
+                ended.append({"type": "end", "model": model, "content": "", "checkpoint_id": None,
+                              "error": f"stopped: still answering {self.limit_seconds / 60:.0f} minutes after the turn started"})
+        return ended
 
     @property
     def running(self) -> int:
@@ -691,6 +730,7 @@ async def run_arena(
     tasks = [asyncio.create_task(_produce(m)) for m in models]
     answers: Dict[str, Dict[str, Any]] = {}
     loop = asyncio.get_running_loop()
+    started = loop.time()
     timeout = (ARENA_TIMEOUT_SECONDS if timeout is None else timeout) * timeout_factor(context.reasoning_effort)
     deadline = loop.time() + timeout
     timed_out = False
@@ -710,20 +750,22 @@ async def run_arena(
             yield event
     finally:
         pending = [t for t in tasks if not t.done()]
-        if timed_out and late is not None:
-            # Out of time, not stopped: let them finish into the turn.
-            late.keep(pending)
+        # Out of time, not stopped: let them finish into the turn, within
+        # the late limit (a time limit already past it keeps nothing).
+        keeping = timed_out and late is not None and late.left(started) > 0
+        if keeping:
+            late.keep({m: t for m, t in zip(models, tasks) if not t.done()}, started)
         else:
             for t in pending:
                 t.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
 
-    kept = timed_out and late is not None
     for model in models:
         if model not in answers:
             error = f"timed out after {timeout:.0f}s"
-            if kept:
-                error += "; it is still answering, and its reply will be added to this turn (with its cost) when it arrives"
+            if keeping:
+                error += ("; it is still answering, and its reply will be added to this turn (with its cost) when it "
+                          f"arrives, unless it is still answering {late.limit_seconds / 60:.0f} minutes after the turn started")
             event = {"type": "end", "model": model, "content": "", "checkpoint_id": None, "error": error}
             answers[model] = event
             yield event

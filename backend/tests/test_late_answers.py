@@ -103,3 +103,29 @@ def test_the_cli_waits_for_a_late_model_and_keeps_its_answer(monkeypatch):
     # Past the time limit, but kept: the answer is there, not an error.
     assert out["answers"][SLOW]["error"] is None and out["answers"][SLOW]["content"] == f"reply from {SLOW}"
     assert out["answers"][SLOW]["checkpoint_id"]
+
+
+@pytest.mark.asyncio
+async def test_a_kept_call_still_answering_at_the_late_limit_is_stopped_and_writes_nothing():
+    # A hung provider call would otherwise be held for good, and a draining
+    # server waits for every kept call.
+    late = arena.LateAnswers(limit_s=0.8)
+    async with arena.open_graph() as g:
+        result = await arena.collect(arena.run_arena(g, "Q?", "t-cap", [FAST, SLOW], {}, timeout=0.3, late=late))
+        assert "still answering" in result["answers"][SLOW]["error"]
+        assert late.running == 1
+        ended = await late.settle()
+        assert late.running == 0
+        assert [e["model"] for e in ended] == [SLOW] and ended[0]["error"].startswith("stopped")
+        await asyncio.sleep(1.5)  # the worker thread's reply, if any, would have landed by now
+        replies = await _replies(g, "t-cap")
+    assert set(replies) == {FAST}
+
+
+@pytest.mark.asyncio
+async def test_a_time_limit_already_past_the_late_limit_keeps_nothing():
+    late = arena.LateAnswers(limit_s=0.2)
+    async with arena.open_graph() as g:
+        result = await arena.collect(arena.run_arena(g, "Q?", "t-past", [FAST, SLOW], {}, timeout=0.5, late=late))
+    assert late.running == 0
+    assert result["answers"][SLOW]["error"].startswith("timed out") and "still answering" not in result["answers"][SLOW]["error"]

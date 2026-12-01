@@ -250,7 +250,8 @@ async def invoke_arena(
     A model still answering at the time limit (5 minutes, 15 at high or
     max effort, three times that when run with start_job) is reported as
     timed out; it keeps running, and its reply is added to the turn (with
-    its cost) when it arrives: read it with get_thread_messages.
+    its cost) when it arrives: read it with get_thread_messages. One still
+    answering 30 minutes after the turn started is stopped.
     `notices` say what degraded a turn without failing it (a summary that
     couldn't be written, document search that failed). Raises if every
     model failed; a new thread whose first turn failed entirely is removed.
