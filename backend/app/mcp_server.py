@@ -38,6 +38,7 @@ from fastmcp.exceptions import ToolError
 from app.core import database as db
 from app.core.database import ThreadDocumentStore
 from app.core.schema import is_summary_message, summary_text
+from app.mcp_tasks import JobTasks
 from app.registry import display_name, family_of
 from app.services import arena as arena_svc
 from app.services.drain import METHOD as DRAIN_METHOD, Drain
@@ -1480,6 +1481,11 @@ JOBS = Jobs({fn.__name__: fn for fn in (
 # no new jobs, finish what is held, then exit. What is held: tool calls in
 # flight (this notice's own handling isn't one), jobs, late answers.
 DRAIN = Drain(lambda: _IN_FLIGHT[0] + JOBS.running() + LATE.running)
+DRAINING = ("This server is being replaced by a newer version and takes no new jobs; "
+            "start it again, and the new server runs it.")
+# A client that opts in (the MCP tasks extension) calls a job's tool
+# directly and gets a task, which is that job (app/mcp_tasks.py).
+mcp.add_extension(JobTasks(JOBS, refusal=lambda: DRAINING if DRAIN.draining else None))
 
 
 class _DrainParams(mcp_types.NotificationParams):
@@ -1518,8 +1524,7 @@ async def start_job(tool: str, arguments: Optional[Dict[str, Any]] = None) -> Di
         arguments: That tool's arguments, as you would pass them to it.
     """
     if DRAIN.draining:
-        raise ToolError("This server is being replaced by a newer version and takes no new jobs; "
-                        "start it again, and the new server runs it.")
+        raise ToolError(DRAINING)
     try:
         return await JOBS.start(tool, arguments)
     except ValueError as e:
