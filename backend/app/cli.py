@@ -452,7 +452,7 @@ async def _run_turn(prompt, models, thread_id, synthesizer, toggles, as_json, co
     left out for want of a key."""
     from rich.markup import escape
 
-    from app.services.arena import open_graph, run_arena
+    from app.services.arena import LateAnswers, open_graph, run_arena
     from app.services.chat import name_new_thread
     from app.services.context import DEFAULT_CONTEXT
     from app.cli_display import (
@@ -462,6 +462,7 @@ async def _run_turn(prompt, models, thread_id, synthesizer, toggles, as_json, co
     from app.services.metrics import turn_total
 
     single = len(models) == 1 and not synthesizer
+    late = LateAnswers()
     result: Dict[str, Any] = {
         "thread_id": thread_id, "prompt": prompt, "new_thread": False, "turn_id": None,
         "parent_checkpoint_id": None, "parents": {}, "answers": {}, "synthesis": None, "warnings": [],
@@ -480,7 +481,7 @@ async def _run_turn(prompt, models, thread_id, synthesizer, toggles, as_json, co
                                          toggles, synthesizer,
                                          context=context or DEFAULT_CONTEXT, parent_checkpoint_id=parent,
                                          after_debate=after_debate, documents=documents, is_deliberation=deliberate,
-                                         join_turn=join_turn, angles=angles, author=author):
+                                         join_turn=join_turn, angles=angles, author=author, late=late):
                 kind = event["type"]
                 if kind == "start":
                     result.update({k: event[k] for k in ("parent_checkpoint_id", "parents", "new_thread", "turn_id")})
@@ -527,6 +528,23 @@ async def _run_turn(prompt, models, thread_id, synthesizer, toggles, as_json, co
         finally:
             if display:
                 display.stop()
+        # A model past the time limit is still answering and billed to the
+        # end either way: wait for it and keep its answer (Ctrl-C stops).
+        if late.running and not as_json:
+            print_info(f"Still waiting for {late.running} model(s) past the time limit: they are billed either way, "
+                       "so their answers are kept (Ctrl-C stops waiting).")
+        for event in await late.settle():
+            result["answers"][event["model"]] = {
+                k: event.get(k)
+                for k in ("content", "checkpoint_id", "error", "metrics", "angle", "effort", "attached_documents",
+                          "retrieved", "notices")
+            }
+            if not as_json:
+                if event["error"]:
+                    print_error(f"{event['model']} failed after the time limit: {event['error']}")
+                else:
+                    render_synthesis(event["content"], event["model"], kind="Late answer")
+                    print_metrics(event.get("metrics"))
 
     answered = [m for m, a in result["answers"].items() if not a["error"] and a["content"]]
     if synthesizer and len(answered) < 2:

@@ -85,3 +85,21 @@ async def test_a_job_gives_the_models_longer_than_a_waiting_call(monkeypatch):
         result = (await client.call_tool("job_result", {"job_id": job["job_id"]})).data["result"]
     assert "timed out" in next(a for a in waited["answers"] if a["model"] == SLOW)["error"]
     assert all(a["error"] is None for a in result["answers"])
+
+
+def test_the_cli_waits_for_a_late_model_and_keeps_its_answer(monkeypatch):
+    import json
+
+    from typer.testing import CliRunner
+
+    from app.cli import app as cli_app
+
+    monkeypatch.setattr(arena, "ARENA_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr("app.cli._load_env", lambda: None)
+    result = CliRunner().invoke(cli_app, ["arena", "Q?", "-m", FAST, "-m", SLOW, "-t", "t-cli-late",
+                                          "--no-synthesize", "--format", "json"])
+    assert result.exit_code == 0, (result.stdout, result.stderr)
+    out = json.loads(result.stdout)
+    # Past the time limit, but kept: the answer is there, not an error.
+    assert out["answers"][SLOW]["error"] is None and out["answers"][SLOW]["content"] == f"reply from {SLOW}"
+    assert out["answers"][SLOW]["checkpoint_id"]

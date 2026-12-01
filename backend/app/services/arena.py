@@ -65,11 +65,22 @@ class LateAnswers:
 
     def __init__(self) -> None:
         self._tasks: set = set()
+        self._kept: list = []
 
     def keep(self, tasks) -> None:
         for task in tasks:
             self._tasks.add(task)
+            self._kept.append(task)
             task.add_done_callback(self._tasks.discard)
+
+    async def settle(self) -> List[Dict[str, Any]]:
+        """Wait for every kept call and return how each ended: its ``end``
+        event ({model, content, checkpoint_id, error, metrics, …}). For a
+        process that ends with its command (the CLI): it waits rather than
+        throw away an answer it is paying for."""
+        kept, self._kept = self._kept, []
+        results = await asyncio.gather(*kept, return_exceptions=True)
+        return [r for r in results if isinstance(r, dict)]
 
     @property
     def running(self) -> int:
@@ -563,7 +574,7 @@ async def run_arena(
     models: Optional[List[str]] = None,
     toggles: Optional[Dict[str, Any]] = None,
     synthesizer: Optional[str] = None,
-    timeout: float = ARENA_TIMEOUT_SECONDS,
+    timeout: Optional[float] = None,
     context: ContextSettings = DEFAULT_CONTEXT,
     *,
     parent_checkpoint_id: Optional[str] = None,
@@ -669,13 +680,18 @@ async def run_arena(
                                           is_deliberation=is_deliberation, turn_id=turn_id, joins_turn=joins,
                                           configurable={AUTHOR_KEY: author} if author else None):
                 await queue.put(event)
+                if event["type"] == "end":
+                    # Also the task's result: a kept late call reports it (LateAnswers.settle).
+                    return event
         except Exception as e:
-            await queue.put({"type": "end", "model": model, "content": "", "checkpoint_id": None, "error": str(e)})
+            event = {"type": "end", "model": model, "content": "", "checkpoint_id": None, "error": str(e)}
+            await queue.put(event)
+            return event
 
     tasks = [asyncio.create_task(_produce(m)) for m in models]
     answers: Dict[str, Dict[str, Any]] = {}
     loop = asyncio.get_running_loop()
-    timeout *= timeout_factor(context.reasoning_effort)
+    timeout = (ARENA_TIMEOUT_SECONDS if timeout is None else timeout) * timeout_factor(context.reasoning_effort)
     deadline = loop.time() + timeout
     timed_out = False
     try:
