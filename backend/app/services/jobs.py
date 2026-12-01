@@ -148,6 +148,14 @@ class Jobs:
 
         self.registry.start(record["job_id"], _State(), run)
         self._ensure_heartbeat()
+        return self._view(record)
+
+    def _view(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        # A job this process is running is alive, whatever its heartbeat
+        # says: the heartbeat tells other processes so, and this process's
+        # copy of the record is never re-read from the database.
+        if self.registry.live(record["job_id"]):
+            record = {**record, "heartbeat_at": self._clock()}
         return view(record, self._clock())
 
     async def get(self, job_id: str) -> Dict[str, Any]:
@@ -170,7 +178,7 @@ class Jobs:
         while not live and view(record, self._clock())["status"] == RUNNING and self._clock() < deadline:
             await asyncio.sleep(min(1.0, max(0.0, deadline - self._clock())))
             record = await self.get(job_id)
-        return view(record, self._clock())
+        return self._view(record)
 
     async def cancel(self, job_id: str) -> Dict[str, Any]:
         if self.registry.live(job_id):
@@ -185,8 +193,7 @@ class Jobs:
     async def list(self) -> List[Dict[str, Any]]:
         """The calling project's jobs, newest first."""
         records = await asyncio.to_thread(self.store.for_caller, current_caller())
-        now = self._clock()
-        return [view(self._records.get(r["job_id"], r), now) for r in records]
+        return [self._view(self._records.get(r["job_id"], r)) for r in records]
 
     def _ensure_heartbeat(self) -> None:
         if self._beat is None or self._beat.done():

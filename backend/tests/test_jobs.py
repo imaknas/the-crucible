@@ -194,6 +194,22 @@ async def test_a_job_whose_server_stopped_beating_is_lost():
 
 
 @pytest.mark.asyncio
+async def test_a_job_running_here_is_never_lost_here():
+    # The server running a job answers from its own copy of the record, whose
+    # heartbeat it never re-reads: past LOST_AFTER_S that copy used to read as
+    # "lost" while the job was still running (an arena turn past ~2 minutes).
+    from app.services.jobs import LOST_AFTER_S
+
+    now = [time.time()]
+    here = _jobs(clock=lambda: now[0])
+    job = await here.start("wait", {"seconds": 30})
+    now[0] += LOST_AFTER_S + 30
+    assert (await here.status(job["job_id"]))["status"] == "running"
+    assert [j["status"] for j in await here.list() if j["job_id"] == job["job_id"]] == ["running"]
+    await here.close()
+
+
+@pytest.mark.asyncio
 async def test_a_cancel_asked_of_another_server_reaches_it():
     here, there = _jobs(beat_s=0.2), _jobs()
     job = await here.start("wait", {"seconds": 30})
