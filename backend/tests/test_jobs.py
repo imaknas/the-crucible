@@ -240,3 +240,26 @@ async def test_a_project_lists_its_own_jobs_only():
         reset_caller(token)
     assert theirs["job_id"] in listed and mine["job_id"] not in listed
     await jobs.close()
+
+
+@pytest.mark.asyncio
+async def test_a_job_runs_the_call_a_direct_call_would_and_refuses_a_bad_one():
+    from app.services.jobs import Jobs
+
+    seen = []
+
+    async def count(rounds: int, label: str = "x"):
+        seen.append((rounds, label))
+        return {"rounds": rounds}
+
+    jobs = Jobs({"count": count})
+    job = await jobs.start("count", {"rounds": "2"})
+    assert (await jobs.status(job["job_id"], wait_s=5))["status"] == "done"
+    assert seen == [(2, "x")]
+    for bad, why in (({"rounds": "two"}, "valid integer"), ({"rounds": 1, "bogus": 3}, "Unexpected keyword"),
+                     ({}, "Missing required argument")):
+        with pytest.raises(ValueError, match=why):
+            await jobs.start("count", bad)
+    # Refused before anything was recorded: only the good job exists.
+    assert [j["job_id"] for j in await jobs.list()] == [job["job_id"]]
+    await jobs.close()

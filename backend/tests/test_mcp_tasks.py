@@ -68,6 +68,10 @@ async def test_a_failed_task_answers_what_the_call_answers_and_bad_requests_are_
         assert "Invalid model" in task["result"]["content"][0]["text"]
         assert "Invalid model" in direct["content"][0]["text"]
 
+        # Arguments that don't fit are refused at once, as the direct call refuses them.
+        unfit = await server.call("invoke_arena", {"prompt": "Q?", "bogus": 1}, envelope(tasks=True))
+        assert "taskId" not in unfit and unfit["isError"] and "Unexpected keyword" in unfit["content"][0]["text"]
+
         not_declared = await _get(server, created["taskId"], tasks=False)
         assert not_declared["error"]["code"] == -32021
         assert (await _get(server, "job-missing"))["error"]["code"] == -32602
@@ -114,7 +118,10 @@ async def test_another_server_on_the_same_data_answers_for_a_task(tmp_path):
     here = await StdioServer.start(tmp_path, delay="0.05", handshake=False)
     there = await StdioServer.start(tmp_path, handshake=False)
     try:
-        created = await here.call("invoke_arena", ARENA, envelope(tasks=True))
+        # Both up before the task starts, and a reply slow enough to be read mid-way.
+        for server in (here, there):
+            await server.request("server/discover", {"_meta": envelope()})
+        created = await here.call("invoke_arena", {**ARENA, "prompt": "[[slow]] Q?"}, envelope(tasks=True))
         assert (await _get(there, created["taskId"]))["result"]["status"] == "working"
         task = await _settled(there, created["taskId"])
         assert task["status"] == "completed" and task["result"]["structuredContent"]["answers"]

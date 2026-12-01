@@ -20,11 +20,16 @@ database either way.
 """
 
 import asyncio
+import functools
+import inspect
 import logging
 import time
+import typing
 from contextvars import ContextVar
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
+
+from pydantic import TypeAdapter, ValidationError
 
 from app.services.caller import current_caller
 from app.services.live import LiveRun, RunRegistry
@@ -74,6 +79,36 @@ def view(record: Dict[str, Any], now: float) -> Dict[str, Any]:
     }
 
 
+@functools.lru_cache(maxsize=None)
+def _call_schema(fn: Callable[..., Any]) -> TypeAdapter:
+    """A validator of calls to ``fn`` that runs nothing: a function with
+    ``fn``'s parameters, defaults and annotations that returns the arguments it
+    was given, validated. A direct MCP call validates its arguments through the
+    same kind of call schema before the tool runs."""
+    target = inspect.unwrap(fn)
+    signature = inspect.signature(target)
+    hints = typing.get_type_hints(target)
+
+    def probe(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        return dict(signature.bind(*args, **kwargs).arguments)
+
+    probe.__name__ = target.__name__
+    probe.__signature__ = signature  # type: ignore[attr-defined]
+    probe.__annotations__ = {name: hints.get(name, p.annotation) for name, p in signature.parameters.items()
+                             if name in hints or p.annotation is not inspect.Parameter.empty}
+    return TypeAdapter(probe)
+
+
+def call_arguments(fn: Callable[..., Any], arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """``arguments`` checked and converted as a direct call of the tool would
+    be (\"2\" for an int is 2; a missing or unknown argument is refused), so a
+    job runs exactly the call the tool would have run."""
+    try:
+        return _call_schema(fn).validate_python(arguments)
+    except ValidationError as e:
+        raise ValueError(str(e)) from None
+
+
 class _State:
     """A job's live.RunState: nothing streams from a job."""
 
@@ -113,7 +148,7 @@ class Jobs:
     async def start(self, tool: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if tool not in self.tools:
             raise ValueError(f"A job runs one of: {', '.join(sorted(self.tools))}; not {tool!r}.")
-        arguments = dict(arguments or {})
+        arguments = call_arguments(self.tools[tool], dict(arguments or {}))
         now = self._clock()
         record = {"job_id": f"job-{uuid4().hex[:12]}", "tool": tool, "arguments": arguments, "status": RUNNING,
                   "result": None, "error": None, "caller": current_caller(), "owner": self.owner,
