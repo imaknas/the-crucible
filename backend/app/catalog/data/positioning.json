@@ -19,7 +19,6 @@
     "claude-haiku-5-5": {"source": "anthropic", "tier": "fast", "says": "For high-volume, latency-sensitive tasks such as classification, extraction, and routing"},
 
     "gemini-4-carbon": {"source": "google", "tier": "top", "says": "Our strongest reasoning model"},
-    "gemini-4-argon": {"source": "google", "tier": "high", "says": "Our efficient Gemini 4 frontier reasoning model, delivering faster responses and lower token spend per turn compared to Gemini 4 Carbon"},
     "gemini-4-neon": {"source": "google", "tier": "mid", "says": "Frontier-level intelligence with fast end-to-end task completion"},
     "gemini-4-hydrogen": {"source": "google", "tier": "fast", "says": "Brings cutting-edge intelligence to everyone, with speed and efficiency for everyday coding and agentic workflows."},
     "gemini-3.5-flash-lite": {"source": "google", "tier": "fast", "says": "Our fastest, most cost-effective 3.5 model for high-throughput execution."},

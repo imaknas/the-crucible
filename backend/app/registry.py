@@ -262,11 +262,13 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "limit": 800_000,
         "native_search": True,
     },
+    # Google answers this id with gemini-4-carbon from 2026-12-15; kept for
+    # checkpoints that name it.
     "gemini-4-argon": {
         "family": "google",
         "id": "gemini-4-argon",
         "name": "Gemini 4 Argon",
-        "desc": "Flagship",
+        "desc": "Legacy",
         "limit": 800_000,
         "native_search": True,
     },
@@ -393,7 +395,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
 # main.py, cli.py, graph.py and page.tsx, which is how they drifted stale.
 # Each family's newest balanced model: gpt-6.2-sol costs what 6.1 Sol did,
 # Sonnet 5.5, and Gemini 4 Neon ($3/$15, no dated price change; 4 Argon and
-# Carbon double to $4/$20 on 2026-12-01).
+# Carbon double to $4/$20 on 2026-12-01; Argon is answered by Carbon from 2026-12-15).
 DEFAULT_MODEL = "gpt-6.2-sol"
 DEFAULT_ARENA_MODELS = ["gpt-6.2-sol", "claude-sonnet-5-5", "gemini-4-neon"]
 # Who writes a debate's argument map when the session names no one: the first

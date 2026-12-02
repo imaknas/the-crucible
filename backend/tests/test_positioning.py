@@ -32,9 +32,9 @@ def test_the_registrys_labels_agree_with_the_providers_ranking():
 
 def test_list_models_says_how_each_model_is_ranked_and_which_to_suggest():
     rows = {m["id"]: m for m in arena.list_models()}
-    carbon, argon, sol = rows["gemini-4-carbon"], rows["gemini-4-argon"], rows["gpt-6-sol"]
+    carbon, opus, sol = rows["gemini-4-carbon"], rows["claude-opus-5-5"], rows["gpt-6-sol"]
     assert (carbon["tier"], carbon["recommended_reviewer"]) == ("top", True)
-    assert (argon["tier"], argon["recommended_reviewer"]) == ("high", False)
-    assert "Carbon" in argon["positioning"]["says"] and argon["positioning"]["source"].startswith("https://")
+    assert (opus["tier"], opus["recommended_reviewer"]) == ("high", False)
+    assert opus["positioning"]["says"] and opus["positioning"]["source"].startswith("https://")
     # A model its provider's page doesn't describe is unranked, never guessed.
     assert (sol["tier"], sol["positioning"]) == (None, None)
