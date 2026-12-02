@@ -2,7 +2,12 @@
 
 Raw results live in `results/` (one JSON per run, every probe included).
 Experiment databases (`*.sqlite`) are not committed; runs are reproducible
-with the command recorded in each entry.
+with the command recorded in each entry. Since 2026-12-02 the ones on the
+main machine are kept compressed (`*.sqlite.zst`, 46 GB down to 1.3 GB),
+together with the scaffold-audit databases of three removed worktrees
+(`audit-<worktree>.sqlite.zst`). Decompress one before a run that reads it
+(`zstd -d compaction.sqlite.zst`): a `--db` that doesn't exist starts empty,
+so a run that would have reused earlier calls makes them again, paid.
 
 ## Conclusions so far (as of 2026-09-28)
 
