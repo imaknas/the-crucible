@@ -125,11 +125,15 @@ async def answered_head(graph_app, thread_id: str):
 
     Runs that added a model to an answered turn (``is_joined``) are passed
     over: the newest checkpoint then asked no new question, and taking it as
-    the head made the turn it joined the latest one.
+    the head made the turn it joined the latest one. So is a synthesis that
+    never wrote its reply (it failed, or was stopped): its prompt hangs from
+    the answers' question, not from an answer, so walking up from it found
+    no reply, and the thread read as empty and the next turn started from
+    nothing; the head is then the turn's answers, as before it was asked.
     """
     head = await graph_app.aget_state(thread_config(thread_id))
-    if is_joined(head):
-        head = await _newest_not_joined(graph_app, thread_id, head)
+    if _passed_over(head):
+        head = await _newest_kept(graph_app, thread_id, head)
     if not _ends_on_person(head):
         return head
     current = head
@@ -140,11 +144,20 @@ async def answered_head(graph_app, thread_id: str):
     return head if _ends_on_person(current) else current
 
 
-async def _newest_not_joined(graph_app, thread_id: str, fallback):
-    """The thread's newest checkpoint not written by a joining run (history
-    comes newest first, so this stops at the first one), or ``fallback``."""
+def _passed_over(snapshot) -> bool:
+    """A checkpoint the head never is: a joining run's, or one of a
+    synthesis run that has no reply."""
+    metadata = getattr(snapshot, "metadata", None)
+    unanswered_synthesis = (isinstance(metadata, dict) and metadata.get(TURN_KIND_KEY) == SYNTHESIS_TURN
+                            and (_ends_on_person(snapshot) or _is_run_input(snapshot)))
+    return is_joined(snapshot) or unanswered_synthesis
+
+
+async def _newest_kept(graph_app, thread_id: str, fallback):
+    """The thread's newest checkpoint the head may be (history comes newest
+    first, so this stops at the first one), or ``fallback``."""
     async for snapshot in graph_app.aget_state_history(thread_config(thread_id)):
-        if not is_joined(snapshot):
+        if not _passed_over(snapshot):
             return snapshot
     return fallback
 

@@ -7,6 +7,7 @@ their own branches.
 """
 
 import asyncio
+import contextlib
 import logging
 from typing import Any, AsyncIterator, Dict, Mapping, Optional, Sequence
 
@@ -36,6 +37,14 @@ from app.utils.helpers import clean_string, extract_text
 log = logging.getLogger(__name__)
 
 MAX_PROMPT_CHARS = 100_000
+# The longest a reply may stop arriving once it began. A provider can stop
+# sending mid-reply without ending the call or closing the connection (xAI,
+# 2026-12-02: a synthesis streamed about 1 MB, then nothing for good), and
+# the client's own limit (llm/providers.CallTimeout) has to allow the long
+# silence before a reasoning model's first word, so it would wait half an
+# hour. Once a reply streams, its pieces come seconds apart: Grok's
+# slowest on record took 801 s to its first word and 29 s for the rest.
+STALL_SECONDS = 300.0
 TITLE_CHARS = 40
 
 
@@ -188,6 +197,7 @@ async def stream_turn(
     configurable: Optional[Mapping[str, Any]] = None,
     with_path: bool = True,
     joins_turn: bool = False,
+    stall_seconds: Optional[float] = None,
 ) -> AsyncIterator[Dict[str, Any]]:
     """Run one model's turn: every client's turns (chat, arena, synthesis,
     debate rounds) go through here.
@@ -207,7 +217,9 @@ async def stream_turn(
     synthesis mode). ``configurable`` adds run settings (e.g. the
     document thread a debate lane reads). ``joins_turn``: the run adds a
     model to the answered turn ``turn_id`` (arena.join_turn), so the
-    thread's head passes over it (runs.answered_head)."""
+    thread's head passes over it (runs.answered_head). A reply that stops
+    arriving for ``stall_seconds`` (default STALL_SECONDS) after it began
+    raises ``ReplyStalled``."""
     if turn_kind == SYNTHESIS_TURN:
         # A synthesis reads every answer; an angle one of them was given
         # isn't the synthesizer's.
@@ -245,21 +257,29 @@ async def stream_turn(
         turn_note=turn_note,
     )
 
-    async for event in graph_app.astream_events(turn_input, config, version="v2", exclude_tags=[INTERNAL_TAG]):
-        kind = event.get("event")
-        if kind == "on_chain_end" and event.get("name") == "draft":
-            yield {"type": "drafted"}
-            continue
-        if kind != "on_chat_model_stream":
-            continue
-        if event.get("metadata", {}).get("langgraph_node") != "draft":
-            continue
-        chunk = event.get("data", {}).get("chunk")
-        if chunk is None or getattr(chunk, "content", None) is None:
-            continue
-        token = extract_text(chunk.content, strip=False)
-        if token:
-            yield {"type": "token", "token": token}
+    events = graph_app.astream_events(turn_input, config, version="v2", exclude_tags=[INTERNAL_TAG])
+    watch = _StallWatch(model, STALL_SECONDS if stall_seconds is None else stall_seconds)
+    async with contextlib.aclosing(events):
+        while (event := await watch.next(events)) is not None:
+            kind = event.get("event")
+            if kind == "on_chain_end" and event.get("name") == "draft":
+                watch.stop()
+                yield {"type": "drafted"}
+                continue
+            if kind != "on_chat_model_stream":
+                continue
+            if event.get("metadata", {}).get("langgraph_node") != "draft":
+                continue
+            chunk = event.get("data", {}).get("chunk")
+            if chunk is None or getattr(chunk, "content", None) is None:
+                continue
+            if chunk.content:
+                # Text or reasoning: the reply is arriving. (An empty piece, such
+                # as the one naming the role before a model thinks, is not.)
+                watch.arrived()
+            token = extract_text(chunk.content, strip=False)
+            if token:
+                yield {"type": "token", "token": token}
 
     final = await final_state_of_run(graph_app, thread_id, run_id)
     if final is None:
@@ -285,6 +305,40 @@ async def stream_turn(
 
         end["messages"] = format_messages(cid, states)
     yield end
+
+
+class ReplyStalled(RuntimeError):
+    """The reply stopped arriving after it began."""
+
+
+class _StallWatch:
+    """Reads a turn's events, failing once the reply has begun and then
+    nothing new of it arrives for ``seconds``. Before the first piece there
+    is no limit here (a reasoning model may think for many minutes first),
+    and none after the reply is drafted."""
+
+    def __init__(self, model: str, seconds: float):
+        self.model, self.seconds = model, seconds
+        self.since: Optional[float] = None
+
+    def arrived(self) -> None:
+        self.since = asyncio.get_running_loop().time()
+
+    def stop(self) -> None:
+        self.since = None
+
+    async def next(self, events) -> Optional[Dict[str, Any]]:
+        try:
+            if self.since is None:
+                return await anext(events)
+            left = self.since + self.seconds - asyncio.get_running_loop().time()
+            return await asyncio.wait_for(anext(events), max(left, 0))
+        except StopAsyncIteration:
+            return None
+        except asyncio.TimeoutError:
+            raise ReplyStalled(
+                f"{self.model} stopped sending its reply: nothing more arrived for {self.seconds:.0f} s after it "
+                "began. The provider may still bill the call.") from None
 
 
 def last_reply(state):

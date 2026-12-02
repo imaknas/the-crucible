@@ -10,6 +10,7 @@ Nothing else in the app branches on the provider.
 """
 
 import functools
+from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional, Protocol
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -118,6 +119,34 @@ def _caching_chat_openai():
     return CachingChatOpenAI
 
 
+@dataclass(frozen=True)
+class CallTimeout:
+    """How long a client waits on the provider.
+
+    LangChain passes ``timeout=None`` to every SDK, which means no limit at
+    all: a provider that stopped sending mid-reply (xAI did, 2026-12-02: a
+    synthesis streamed about 1 MB, then nothing, the connection left open)
+    held the call, and the worker thread running it, until the process
+    ended. ``read`` is the longest a streamed call may receive nothing, and
+    so the longest a call without streaming may take. It sits well above the
+    longest wait for a first word on record (Grok 4.7 at medium effort, 801
+    s; reasoning streams nothing while it thinks). A reply that stops after
+    it began is caught much sooner, by the turn itself (chat.STALL_SECONDS).
+    Google's client takes one deadline for the whole call, so there ``read``
+    bounds the call."""
+
+    read: float = 1800.0
+    connect: float = 10.0
+
+    def httpx(self):
+        import httpx
+
+        return httpx.Timeout(self.read, connect=self.connect)
+
+
+DEFAULT_CALL_TIMEOUT = CallTimeout()
+
+
 def _key(name: str, api_key: Optional[str]) -> dict:
     return {name: api_key} if api_key else {}
 
@@ -131,8 +160,12 @@ def _effort(effort: Optional[str]) -> dict:
 
 
 class OpenAIProvider:
+    def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT):
+        self.timeout = timeout
+
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
-        return _caching_chat_openai()(model=model_id, **_key("api_key", api_key), **_effort(effort))
+        return _caching_chat_openai()(model=model_id, timeout=self.timeout.httpx(), **_key("api_key", api_key),
+                                      **_effort(effort))
 
     def with_web_search(self, llm: Any) -> Runnable:
         return llm.bind_tools([{"type": "web_search_preview"}])
@@ -149,9 +182,11 @@ ANTHROPIC_MAX_TOKENS = 20_000
 
 
 class AnthropicProvider:
-    def __init__(self, catalog: Optional[Callable[[], Mapping[str, Any]]] = None):
+    def __init__(self, catalog: Optional[Callable[[], Mapping[str, Any]]] = None,
+                 timeout: CallTimeout = DEFAULT_CALL_TIMEOUT):
         # What the catalog knows about each model; the committed catalog by default.
         self._catalog = catalog
+        self.timeout = timeout
 
     def _entry(self, model_id: str) -> Any:
         if self._catalog is None:
@@ -167,8 +202,9 @@ class AnthropicProvider:
 
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
         limit = self.max_tokens(model_id)
-        return _caching_chat_anthropic()(model=model_id, **_key("api_key", api_key), **_effort(effort),
-                                         **({"max_tokens": limit} if limit else {}))
+        # LangChain takes one number here (connect, read and write alike).
+        return _caching_chat_anthropic()(model=model_id, timeout=self.timeout.read, **_key("api_key", api_key),
+                                         **_effort(effort), **({"max_tokens": limit} if limit else {}))
 
     def with_web_search(self, llm: Any) -> Runnable:
         # Models without code execution (e.g. Haiku 4.5) reject the dynamic-
@@ -207,8 +243,14 @@ def _chat_google():
 
 
 class GoogleProvider:
+    def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT):
+        self.timeout = timeout
+
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
-        return _chat_google()(model=model_id, **_key("google_api_key", api_key), **_effort(effort))
+        # A deadline for the whole call (google-genai also sends it to the
+        # server as X-Server-Timeout).
+        return _chat_google()(model=model_id, timeout=self.timeout.read, **_key("google_api_key", api_key),
+                              **_effort(effort))
 
     def with_web_search(self, llm: Any) -> Runnable:
         return llm.bind_tools([{"google_search": {}}])
@@ -250,9 +292,11 @@ class XAIProvider:
     API; binding a built-in tool makes langchain-openai, which ChatXAI
     extends, send the request to api.x.ai/v1/responses."""
 
-    def __init__(self, catalog: Optional[Callable[[], Mapping[str, Any]]] = None):
+    def __init__(self, catalog: Optional[Callable[[], Mapping[str, Any]]] = None,
+                 timeout: CallTimeout = DEFAULT_CALL_TIMEOUT):
         # What the catalog knows about each model; the committed catalog by default.
         self._catalog = catalog
+        self.timeout = timeout
 
     def _entry(self, model_id: str) -> Any:
         if self._catalog is None:
@@ -266,6 +310,7 @@ class XAIProvider:
         responses_only = bool(entry and entry.capabilities.get("api") == "responses")
         return _caching_chat_xai()(
             model=model_id,
+            timeout=self.timeout.httpx(),
             **_key("api_key", api_key),
             **({"use_responses_api": True} if responses_only else {}),
             **_effort(effort),

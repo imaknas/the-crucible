@@ -791,7 +791,9 @@ async def _synthesize(graph_app, thread_id, parent, synthesizer, ask: "Synthesis
             else:
                 yield {**event, "type": "synthesis", "legend": ask.legend}
     except Exception as e:
-        yield {"type": "synthesis", "model": synthesizer, "content": "", "checkpoint_id": None, "error": str(e),
+        error = (f"{e} The answers are kept: synthesize them again (synthesize_answers, crucible synthesize), "
+                 "with another synthesizer if this one keeps failing.")
+        yield {"type": "synthesis", "model": synthesizer, "content": "", "checkpoint_id": None, "error": error,
                "legend": ask.legend}
 
 

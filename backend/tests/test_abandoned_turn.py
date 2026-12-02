@@ -19,7 +19,7 @@ from app.services.chat import stream_turn
 from app.services.runs import resolve_fork_point
 from tests.storage_helpers import point
 
-KEYS = {"OPENAI_API_KEY": "test-key"}
+KEYS = {k: "test-key" for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY")}
 MODEL = "gpt-5.4"
 SEEN: list[str] = []
 
@@ -30,6 +30,8 @@ class _Model(FakeListChatModel):
         SEEN.append(text)
         if "[[fail]]" in text.split("ABANDONED-MARK")[-1]:
             raise RuntimeError("model failed")
+        if self.responses == ["a synthesis"]:
+            raise RuntimeError("synthesizer failed")
         yield from super()._stream(messages, *args, **kwargs)
 
 
@@ -37,7 +39,7 @@ class _Model(FakeListChatModel):
 def isolated(tmp_path, monkeypatch):
     SEEN.clear()
     point(monkeypatch, db_path=str(tmp_path / "abandoned.sqlite"))
-    factory = CallableModelFactory(lambda _m, _t: _Model(responses=["an answer"]))
+    factory = CallableModelFactory(lambda m, _t: _Model(responses=["a synthesis" if m.startswith("gemini") else "an answer"]))
     with use_model_factory(factory), patch.dict(os.environ, KEYS):
         yield
 
@@ -91,3 +93,29 @@ async def test_a_thread_whose_only_turn_was_abandoned_restarts_from_its_root():
         parent, _ = await _turn(graph_app, "t3", "Fresh start")
     assert parent == root
     assert "ABANDONED-MARK" not in SEEN[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_synthesis_that_failed_leaves_the_turns_answers_as_the_head():
+    # The synthesis prompt hangs from the answers' question, not from an
+    # answer: walking up from it found no reply, so the thread read as empty
+    # and the next turn started from nothing.
+    from app.services.arena import run_arena
+
+    models = [MODEL, "claude-sonnet-5"]
+    async with open_graph() as graph_app:
+        answers, synthesis = {}, None
+        async for event in run_arena(graph_app, "Q? ABANDONED-MARK", "t4", models, synthesizer="gemini-3.8-flash"):
+            if event["type"] == "end":
+                answers[event["model"]] = event["checkpoint_id"]
+            elif event["type"] == "synthesis":
+                synthesis = event
+        assert synthesis["error"] and len(answers) == 2
+
+        with patch("app.services.tree.load_node_positions", return_value={}):
+            history = await get_history("t4", graph_app=graph_app)
+        start = await turn_start(graph_app, "t4")
+
+    assert [m["content"] for m in history["messages"]][:1] == ["Q? ABANDONED-MARK"]
+    assert "an answer" in [m["content"] for m in history["messages"]]
+    assert {m: start.parent_for(m) for m in models} == answers
