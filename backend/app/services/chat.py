@@ -7,7 +7,6 @@ their own branches.
 """
 
 import asyncio
-import contextlib
 import logging
 from typing import Any, AsyncIterator, Dict, Mapping, Optional, Sequence
 
@@ -257,9 +256,9 @@ async def stream_turn(
         turn_note=turn_note,
     )
 
-    events = graph_app.astream_events(turn_input, config, version="v2", exclude_tags=[INTERNAL_TAG])
+    events = aiter(graph_app.astream_events(turn_input, config, version="v2", exclude_tags=[INTERNAL_TAG]))
     watch = _StallWatch(model, STALL_SECONDS if stall_seconds is None else stall_seconds)
-    async with contextlib.aclosing(events):
+    try:
         while (event := await watch.next(events)) is not None:
             kind = event.get("event")
             if kind == "on_chain_end" and event.get("name") == "draft":
@@ -281,6 +280,9 @@ async def stream_turn(
                 watch.arrived()
             if token:
                 yield {"type": "token", "token": token}
+    finally:
+        if close := getattr(events, "aclose", None):
+            await close()
 
     final = await final_state_of_run(graph_app, thread_id, run_id)
     if final is None:
