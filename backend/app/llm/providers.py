@@ -9,9 +9,10 @@ To add a provider family:
 Nothing else in the app branches on the provider.
 """
 
+import asyncio
 import functools
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Optional, Protocol
+from typing import Any, Awaitable, Callable, Mapping, Optional, Protocol
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import Runnable
@@ -138,6 +139,12 @@ class CallTimeout:
     read: float = 1800.0
     connect: float = 10.0
 
+    @property
+    def unstreamed(self) -> float:
+        """When a call without streaming is given up (``unstreamed``): a
+        little before the client would."""
+        return self.read - min(60.0, self.read / 4)
+
     def httpx(self):
         import httpx
 
@@ -145,6 +152,23 @@ class CallTimeout:
 
 
 DEFAULT_CALL_TIMEOUT = CallTimeout()
+
+
+async def unstreamed(call: Awaitable[Any], model_id: str, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT) -> Any:
+    """Await a call that isn't streamed (``ainvoke`` from a helper: a review,
+    a check, a summary), giving up a little before the client would.
+
+    Nothing of such a call arrives until its answer is complete, and every
+    SDK sends a request that got no answer again, twice
+    (tests/test_call_timeout.py): left to the client, a hung call waited
+    three times its limit and could be billed three times. Cancelled first,
+    the request is not sent again."""
+    seconds = timeout.unstreamed
+    try:
+        async with asyncio.timeout(seconds):
+            return await call
+    except TimeoutError:
+        raise TimeoutError(f"{model_id} gave no answer within {seconds / 60:.0f} minutes.") from None
 
 
 def _key(name: str, api_key: Optional[str]) -> dict:

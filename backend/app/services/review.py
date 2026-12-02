@@ -114,6 +114,7 @@ async def review_answers(
     from langchain_core.messages import HumanMessage
 
     from app.llm import model_factory_from
+    from app.llm.providers import unstreamed
     from app.services.arena import answer_at, latest_turn_answers, resolve_models
     from app.services.recall import INTERNAL_TAG
     from app.utils.helpers import extract_text
@@ -146,9 +147,9 @@ async def review_answers(
         others = [(r.label, _as_reviewed(a)) for r, a in zip(reviewed, answers) if a["model"] != reviewer]
         random.Random(f"{key}:{reviewer}").shuffle(others)
         llm = model_factory_from(config).chat(reviewer, {})
-        response = await llm.ainvoke(
+        response = await unstreamed(llm.ainvoke(
             [HumanMessage(content=review_prompt(question, others))], config={"tags": [INTERNAL_TAG]}
-        )
+        ), reviewer)
         calls.append(call_entry(response, reviewer, "peer review"))
         return reviewer, parse_scores(extract_text(response.content), [label for label, _ in others])
 

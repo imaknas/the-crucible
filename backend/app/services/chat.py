@@ -42,7 +42,7 @@ MAX_PROMPT_CHARS = 100_000
 # 2026-12-02: a synthesis streamed about 1 MB, then nothing for good), and
 # the client's own limit (llm/providers.CallTimeout) has to allow the long
 # silence before a reasoning model's first word, so it would wait half an
-# hour. Once a reply streams, its pieces come seconds apart: Grok's
+# hour. Once a reply's text streams, it comes seconds apart: Grok's
 # slowest on record took 801 s to its first word and 29 s for the rest.
 STALL_SECONDS = 300.0
 TITLE_CHARS = 40
@@ -273,11 +273,12 @@ async def stream_turn(
             chunk = event.get("data", {}).get("chunk")
             if chunk is None or getattr(chunk, "content", None) is None:
                 continue
-            if chunk.content:
-                # Text or reasoning: the reply is arriving. (An empty piece, such
-                # as the one naming the role before a model thinks, is not.)
-                watch.arrived()
             token = extract_text(chunk.content, strip=False)
+            if token:
+                watch.began()
+            if chunk.content:
+                # Text or reasoning: the reply is still arriving.
+                watch.arrived()
             if token:
                 yield {"type": "token", "token": token}
 
@@ -312,20 +313,28 @@ class ReplyStalled(RuntimeError):
 
 
 class _StallWatch:
-    """Reads a turn's events, failing once the reply has begun and then
-    nothing new of it arrives for ``seconds``. Before the first piece there
-    is no limit here (a reasoning model may think for many minutes first),
-    and none after the reply is drafted."""
+    """Reads a turn's events, failing once the reply's text has begun and
+    then nothing new of it (text or reasoning) arrives for ``seconds``.
+    Before the first word there is no limit here: a reasoning model may
+    think for many minutes first, and how far apart the pieces of its
+    reasoning come (Anthropic's thinking, Gemini's thought signatures) was
+    never measured; the 300 s rests on what follows the first word. None
+    after the reply is drafted."""
 
     def __init__(self, model: str, seconds: float):
         self.model, self.seconds = model, seconds
+        self.watching = False
         self.since: Optional[float] = None
 
+    def began(self) -> None:
+        self.watching = True
+
     def arrived(self) -> None:
-        self.since = asyncio.get_running_loop().time()
+        if self.watching:
+            self.since = asyncio.get_running_loop().time()
 
     def stop(self) -> None:
-        self.since = None
+        self.watching, self.since = False, None
 
     async def next(self, events) -> Optional[Dict[str, Any]]:
         try:

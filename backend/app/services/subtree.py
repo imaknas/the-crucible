@@ -122,6 +122,7 @@ async def summarize_subtree(
     from langchain_core.messages import HumanMessage
 
     from app.llm import model_factory_from
+    from app.llm.providers import unstreamed
     from app.services.arena import resolve_models
     from app.services.graph import default_summarizer
     from app.services.recall import INTERNAL_TAG
@@ -143,7 +144,8 @@ async def summarize_subtree(
     resolve_models([model])
     config = {"configurable": {"model_factory": factory}} if factory else {}
     llm = model_factory_from(config).chat(model, {})
-    response = await llm.ainvoke([HumanMessage(content=subtree_request(entries, texts))], config={"tags": [INTERNAL_TAG]})
+    response = await unstreamed(
+        llm.ainvoke([HumanMessage(content=subtree_request(entries, texts))], config={"tags": [INTERNAL_TAG]}), model)
     summary = extract_text(response.content).strip()
     usage = usage_summary([call_entry(response, model, "branch summary")], day=utc_day())
     if not summary:

@@ -31,6 +31,9 @@ class _Model(FakeListChatModel):
 
     def _stream(self, messages, *args, **kwargs):
         yield ChatGenerationChunk(message=AIMessageChunk(content=""))  # the role, before any thinking
+        # Reasoning that shows no text (an Anthropic thinking block), then a
+        # long silence: still thinking, not stalled.
+        yield ChatGenerationChunk(message=AIMessageChunk(content=[{"type": "thinking", "thinking": "Hmm."}]))
         time.sleep(self.think)
         yield ChatGenerationChunk(message=AIMessageChunk(content="The answer begins"))
         if self.hang:

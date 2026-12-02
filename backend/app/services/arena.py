@@ -19,6 +19,7 @@ from app.registry import DEFAULT_ARENA_MODELS, FAMILY_META, MODEL_REGISTRY, REVI
 from app.core import database as db
 from app.core.storage import current_storage
 from app.llm import has_credentials
+from app.llm.providers import unstreamed
 from app.services.chat import node_checkpoint, stream_turn, thread_state_map
 from app.services.graph import workflow
 from app.llm.effort import timeout_factor
@@ -1123,8 +1124,8 @@ async def answer_components(
     labelled = blind_labels(answers, await turn_models_of(graph_app, thread_id, answers))
     config = {"configurable": {"model_factory": factory}} if factory else {}
     llm = model_factory_from(config).chat(model, {})
-    response = await llm.ainvoke([HumanMessage(content=component_request(labelled.question, labelled.pairs))],
-                                 config={"tags": [INTERNAL_TAG]})
+    response = await unstreamed(llm.ainvoke([HumanMessage(content=component_request(labelled.question, labelled.pairs))],
+                                            config={"tags": [INTERNAL_TAG]}), model)
     components = parse_components(extract_text(response.content))
 
     def named(source: str) -> str:

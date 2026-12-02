@@ -186,6 +186,7 @@ async def check_issues(
 
     from app.core.database import ThreadDocumentStore
     from app.llm import model_factory_from
+    from app.llm.providers import unstreamed
     from app.services.arena import resolve_models
     from app.services.chat import node_checkpoint, thread_state_map
     from app.services.recall import INTERNAL_TAG
@@ -218,7 +219,7 @@ async def check_issues(
         truncated = truncated or cut
         # No toggles: a check reads the source it is given, not the web.
         llm = model_factory_from(config).chat(checker, {})
-        response = await llm.ainvoke([HumanMessage(content=prompt)], config={"tags": [INTERNAL_TAG]})
+        response = await unstreamed(llm.ainvoke([HumanMessage(content=prompt)], config={"tags": [INTERNAL_TAG]}), checker)
         calls.append(call_entry(response, checker, "issue check"))
         return parse_verdicts(extract_text(response.content), [i.number for i in issues])
 

@@ -18,7 +18,7 @@ from langchain_core.runnables import RunnableConfig
 from app.utils.helpers import extract_text
 from app.services import rag as rag_service
 from app.llm import model_factory_from
-from app.llm.providers import REQUEST_NOTES_HEADER
+from app.llm.providers import REQUEST_NOTES_HEADER, unstreamed
 from app.services.documents import document_thread, documents_for_run
 from app.llm.effort import model_levels, resolve_level
 from app.services.message_format import ANGLE_KEY, CONTEXT_KEY, EFFORT_KEY, message_model
@@ -554,7 +554,8 @@ async def grade_retrieval_node(state: CrucibleState, config: RunnableConfig):
         async with sem:
             try:
                 # Internal: its "yes"/"no" must never stream into a reply.
-                res = await model.ainvoke([HumanMessage(content=prompt)], config={"tags": [INTERNAL_TAG]})
+                res = await unstreamed(model.ainvoke([HumanMessage(content=prompt)], config={"tags": [INTERNAL_TAG]}),
+                                       grader_id)
                 return chunk if "yes" in extract_text(res.content).lower() else None
             except Exception as e:
                 log.warning(f"[Grader] Error grading chunk: {e}")
