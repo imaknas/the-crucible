@@ -26,9 +26,11 @@ class _Model(FakeListChatModel):
         time.sleep(self.pause)
         return super()._generate(*args, **kwargs)
 
-    def _stream(self, *args, **kwargs):
+    def _stream(self, messages, *args, **kwargs):
         time.sleep(self.pause)
-        yield from super()._stream(*args, **kwargs)
+        if "[[fail]]" in str(messages[-1].content):
+            raise RuntimeError("model failed")
+        yield from super()._stream(messages, *args, **kwargs)
 
 
 @pytest.fixture(autouse=True)
@@ -129,3 +131,40 @@ async def test_a_time_limit_already_past_the_late_limit_keeps_nothing():
         result = await arena.collect(arena.run_arena(g, "Q?", "t-past", [FAST, SLOW], {}, timeout=0.5, late=late))
     assert late.running == 0
     assert result["answers"][SLOW]["error"].startswith("timed out") and "still answering" not in result["answers"][SLOW]["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_new_thread_a_late_model_is_still_answering_into_is_kept_and_named(monkeypatch):
+    # Every model past its time on a new thread: the thread used to be
+    # removed as one whose first turn failed, so the reply (and its cost)
+    # landed nowhere anyone could find.
+    from fastmcp.exceptions import ToolError
+
+    from app.mcp_server import LATE, mcp
+
+    monkeypatch.setattr(arena, "ARENA_TIMEOUT_SECONDS", 0.5)
+    async with Client(mcp) as client:
+        with pytest.raises(ToolError) as refused:
+            await client.call_tool("invoke_arena", {"prompt": "Q?", "models": [SLOW], "synthesize": False})
+        thread_id = str(refused.value).split("(thread ")[1].split(")")[0]
+        assert "still answering" in str(refused.value)
+        for _ in range(50):
+            if not LATE.running:
+                break
+            await asyncio.sleep(0.1)
+        messages = (await client.call_tool("get_thread_messages", {"thread_id": thread_id})).data
+    assert any(m.get("model") == SLOW and m["content"] == f"reply from {SLOW}" for m in messages["messages"]), messages
+
+
+@pytest.mark.asyncio
+async def test_a_new_thread_whose_models_all_failed_is_still_removed():
+    from fastmcp.exceptions import ToolError
+
+    from app.mcp_server import mcp
+    from app.services import threads
+
+    async with Client(mcp) as client:
+        with pytest.raises(ToolError) as refused:
+            await client.call_tool("invoke_arena", {"prompt": "Q? [[fail]]", "models": [FAST], "synthesize": False})
+    assert "(thread" not in str(refused.value)
+    assert threads.list_threads() == []

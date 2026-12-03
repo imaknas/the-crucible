@@ -9,7 +9,7 @@ import asyncio
 import logging
 import re
 import sys
-from contextlib import asynccontextmanager, redirect_stdout
+from contextlib import AsyncExitStack, asynccontextmanager, redirect_stdout
 from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -125,6 +125,34 @@ class LateAnswers:
     @property
     def running(self) -> int:
         return len(self._tasks)
+
+    @asynccontextmanager
+    async def holding(self, resource):
+        """Enter ``resource`` (the graph a turn writes through) and close it
+        once every call kept meanwhile has ended, not when the block does: a
+        kept call writes its reply through it when it arrives. MCP's
+        invoke_arena returns long before; closing the graph with it left
+        every late reply unwritten, billed all the same."""
+        stack = AsyncExitStack()
+        value = await stack.enter_async_context(resource)
+        start = len(self._kept)
+        try:
+            yield value
+        finally:
+            kept = [task for _, task in self._kept[start:] if not task.done()]
+            if kept:
+                closer = asyncio.create_task(self._close_after(kept, stack))
+                self._tasks.add(closer)
+                closer.add_done_callback(self._tasks.discard)
+            else:
+                await stack.aclose()
+
+    @staticmethod
+    async def _close_after(tasks, stack: AsyncExitStack) -> None:
+        try:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        finally:
+            await stack.aclose()
 
     async def close(self) -> None:
         tasks = list(self._tasks)
@@ -633,7 +661,9 @@ async def run_arena(
       start            {models, thread_id, parent_checkpoint_id, parents, new_thread, turn_id, prompt,
                         warnings (panel_warnings)}
       token            {model, token}
-      end              {model, content, checkpoint_id, error, attached_documents, retrieved, notices, metrics}
+      end              {model, content, checkpoint_id, error, attached_documents, retrieved, notices, metrics};
+                       a model past the time limit whose call was kept (``late``) also has
+                       ``still_answering: True``: its reply will land in this turn
       synthesis_start  {model, legend}
       synthesis_token  {model, token}
       synthesis        {model, content, checkpoint_id, error, metrics, legend}
@@ -767,7 +797,8 @@ async def run_arena(
             if keeping:
                 error += ("; it is still answering, and its reply will be added to this turn (with its cost) when it "
                           f"arrives, unless it is still answering {late.limit_seconds / 60:.0f} minutes after the turn started")
-            event = {"type": "end", "model": model, "content": "", "checkpoint_id": None, "error": error}
+            event = {"type": "end", "model": model, "content": "", "checkpoint_id": None, "error": error,
+                     **({"still_answering": True} if keeping else {})}
             answers[model] = event
             yield event
 

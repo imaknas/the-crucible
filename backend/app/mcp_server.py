@@ -255,7 +255,9 @@ async def invoke_arena(
     answering 30 minutes after the turn started is stopped.
     `notices` say what degraded a turn without failing it (a summary that
     couldn't be written, document search that failed). Raises if every
-    model failed; a new thread whose first turn failed entirely is removed.
+    model failed; a new thread whose first turn failed entirely is removed,
+    unless a model is still answering into it: the error then names the
+    thread, where its reply will land.
     `warnings` say what weakens the answers as independent evidence: default
     models left out for want of a key, every answer from one provider, a
     synthesizer that also answered.
@@ -329,12 +331,13 @@ async def invoke_arena(
     result: Dict[str, Any] = {"thread_id": thread_id, "new_thread": False, "turn_id": None, "answers": [], "synthesis": None,
                               "warnings": []}
     parents: Dict[str, str] = {}
+    still_answering: List[str] = []
     try:
         resolved = arena_svc.resolve_panel(models, author)
         synthesizes = synthesize and not deliberation and not join_turn
         avoid = [f] if (f := family_of(author)) else []
         chosen_synth = (synthesizer or default_synthesizer(resolved, avoid_families=avoid)) if synthesizes else None
-        async with arena_svc.open_graph() as graph_app:
+        async with LATE.holding(arena_svc.open_graph()) as graph_app:
             async for event in arena_svc.run_arena(
                 graph_app, prompt, thread_id, models, _toggles(use_web_search, use_rag), chosen_synth,
                 context=context, parent_checkpoint_id=parent_checkpoint_id, after_debate=after_debate_session_id,
@@ -348,6 +351,8 @@ async def invoke_arena(
                     result["warnings"] = event.get("warnings") or []
                     parents = event["parents"]
                 elif event["type"] == "end":
+                    if event.get("still_answering"):
+                        still_answering.append(event["model"])
                     result["answers"].append({
                         **_answer(event), "parent_checkpoint_id": parents.get(event["model"]),
                         **{k: event.get(k) or [] for k in ("attached_documents", "retrieved", "notices")},
@@ -359,10 +364,18 @@ async def invoke_arena(
 
     answered = [a for a in result["answers"] if not a["error"] and a["content"]]
     if result["answers"] and not answered:
-        if result["new_thread"]:
+        # A new thread nothing was written to is removed; one a model is
+        # still answering into is kept, or its reply (and its cost) would
+        # land in a thread nobody can find.
+        removed = result["new_thread"] and not still_answering
+        if removed:
             await asyncio.to_thread(db.delete_thread_data, thread_id)
+        elif result["new_thread"]:
+            from app.services.chat import name_new_thread
+
+            await name_new_thread(thread_id, prompt, kind="deliberation" if deliberation else None)
         errors = "; ".join(f"{a['model']}: {a['error']}" for a in result["answers"])
-        raise ToolError(f"Every model failed{'' if result['new_thread'] else f' (thread {thread_id})'}: {errors}")
+        raise ToolError(f"Every model failed{'' if removed else f' (thread {thread_id})'}: {errors}")
     if chosen_synth and len(answered) < 2:
         result["synthesis_skipped"] = f"only {len(answered)} model(s) answered; a synthesis needs two"
     if result["new_thread"]:
