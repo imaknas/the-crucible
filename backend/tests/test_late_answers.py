@@ -153,6 +153,8 @@ async def test_a_new_thread_a_late_model_is_still_answering_into_is_kept_and_nam
                 break
             await asyncio.sleep(0.1)
         messages = (await client.call_tool("get_thread_messages", {"thread_id": thread_id})).data
+    # The graph held for it is closed too: a draining server waits on LATE.running.
+    assert LATE.running == 0
     assert any(m.get("model") == SLOW and m["content"] == f"reply from {SLOW}" for m in messages["messages"]), messages
 
 
