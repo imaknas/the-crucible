@@ -439,12 +439,10 @@ def get_token_limit(model_id: str) -> int:
 
 
 def count_tokens(messages: list) -> int:
-    """Accurately estimate token count for the given message list using cl100k_base."""
-    try:
-        enc = tiktoken.get_encoding("cl100k_base")
-    except Exception:
-        enc = tiktoken.encoding_for_model("gpt-4o")
+    """Accurately estimate token count for the given message list using cl100k_base.
 
+    Text is counted as text: a message that quotes a special token
+    ("<|endoftext|>", say, in an answer about tokenizers) is not refused."""
     # Approx 4 tokens overhead per message payload
     total = 0
     for m in messages:
@@ -454,7 +452,7 @@ def count_tokens(messages: list) -> int:
             m.get("content", "") if isinstance(m, dict) else getattr(m, "content", "")
         )
         if content:
-            total += len(enc.encode(str(content)))
+            total += _text_tokens(str(content))
 
     # Anthropic token counting is slightly different. Add 20% safety margin.
     return int(total * 1.2)

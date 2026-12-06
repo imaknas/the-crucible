@@ -190,6 +190,13 @@ class TestTokenUtils:
         assert count_tokens(messages) > 0
         assert count_tokens([]) == 0
 
+    def test_count_tokens_reads_a_special_token_as_text(self):
+        # An answer quoting "<|endoftext|>" used to fail the turn reading it.
+        from app.services.graph import count_tokens
+        from langchain_core.messages import AIMessage
+
+        assert count_tokens([AIMessage(content="GPT-2 ends documents with <|endoftext|>.")]) > 0
+
 
 # ─── LangGraph Nodes ────────────────────────────────────────────────
 
