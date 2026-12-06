@@ -81,7 +81,7 @@ def test_billed_searches_are_priced_per_thousand():
     assert book.cost("gemini-x", none, searches=44) == 0
 
 
-def test_the_price_list_has_the_rules_the_bills_showed():
+def test_the_price_list_has_the_tiers_writes_and_search_prices_of_the_pricing_pages():
     from app.catalog.prices import load_prices
 
     prices = load_prices()
