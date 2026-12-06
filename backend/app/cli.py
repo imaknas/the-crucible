@@ -2218,6 +2218,9 @@ def models(
 def spend(
     by: str = typer.Option("caller", "--by", help="Group by caller (the project that made the calls), model or day."),
     since: Optional[str] = typer.Option(None, "--since", help="Only calls from this day on (YYYY-MM-DD, UTC)."),
+    reconcile: bool = typer.Option(False, "--reconcile", help="Set what each provider billed (its own usage API, "
+                                   "read with the usage credentials in .env) against what was recorded, per day. "
+                                   "--since defaults to 7 days ago."),
     format_output: str = _opt_format(),
 ):
     """
@@ -2226,6 +2229,11 @@ def spend(
     Replies (with the calls made for each), peer reviews, issue checks and
     debate judges. A call recorded before callers were, or by a process
     that didn't say who it runs for, is "(unknown)".
+
+    With --reconcile, each provider's own bill beside it: xAI for the app's
+    API key (XAI_MANAGEMENT_KEY), OpenAI for the project of the app's key
+    (OPENAI_ADMIN_KEY), Anthropic for the organization (ANTHROPIC_ORG_KEY,
+    an Admin key), Google for the Cloud project (GOOGLE_USAGE_CREDENTIALS).
     """
     as_json = _check_format(format_output)
     from app.services.arena import open_graph
@@ -2233,6 +2241,9 @@ def spend(
 
     if by not in GROUPINGS:
         raise typer.BadParameter(f"--by is one of {', '.join(GROUPINGS)}")
+    if reconcile:
+        _reconcile(since, as_json)
+        return
 
     async def collect():
         async with open_graph() as graph_app:
@@ -2258,6 +2269,77 @@ def spend(
     console.print(table)
     console.print(f"[dim]Total ${sum(r['cost_usd'] for r in rows):,.4f}"
                   f"{' since ' + since if since else ''}. Component lists and branch summaries aren't stored, so aren't counted.[/dim]")
+
+
+def _reconcile(since: Optional[str], as_json: bool) -> None:
+    import datetime as dt
+
+    import httpx
+
+    from app.billing import sources_from_env
+    from app.registry import FAMILY_META
+    from app.services.arena import open_graph
+    from app.services.reconcile import compare, gather_bills
+    from app.services.spend import recorded_calls
+
+    until = dt.datetime.now(dt.timezone.utc).date() + dt.timedelta(days=1)
+    try:
+        start = dt.date.fromisoformat(since) if since else until - dt.timedelta(days=7)
+    except ValueError:
+        raise typer.BadParameter("--since is a day, YYYY-MM-DD")
+    if start >= until:
+        raise typer.BadParameter("--since is in the future")
+
+    async def collect():
+        async def recorded():
+            async with open_graph() as graph_app:
+                return await recorded_calls(graph_app)
+
+        async with httpx.AsyncClient(timeout=120) as http:
+            return await asyncio.gather(gather_bills(sources_from_env(os.environ, http), start, until), recorded())
+
+    bills, calls = _run(collect(), as_json)
+    rows = compare(bills, calls, start, until)
+    if as_json:
+        _emit_json({"since": start.isoformat(), "until": until.isoformat(), "providers": rows})
+        return
+    from rich.table import Table
+    from rich.text import Text
+
+    def usd(v):
+        return "–" if v is None else f"${v:,.2f}"
+
+    def count(v):
+        return "–" if v is None else f"{int(v):,}"
+
+    for row in rows:
+        label = FAMILY_META.get(row["family"], {}).get("label", row["family"])
+        if row["status"] != "ok":
+            console.print(Text(f"{label}: {row['status']} — {row['reason']}", style="yellow"))
+            recorded_total = row["total"]["recorded_usd"]
+            if recorded_total:
+                console.print(Text(f"  recorded {usd(recorded_total)} in {row['total']['recorded_calls']} calls", style="dim"))
+            console.print()
+            continue
+        console.print(Text(f"{label} — billed for {row['scope']}", style="bold"))
+        table = Table(box=None)
+        for col in ("Day", "Billed", "Recorded", "Difference", "Requests billed", "Calls recorded"):
+            table.add_column(col, justify="left" if col == "Day" else "right")
+        for d in row["days"] + [{"day": "Total", **row["total"]}]:
+            if d["day"] != "Total" and not (d["billed_usd"] or d["recorded_usd"] or d["billed_requests"]):
+                continue
+            table.add_row(d["day"], usd(d["billed_usd"]), usd(d["recorded_usd"]), usd(d["diff_usd"]),
+                          count(d["billed_requests"]), count(d["recorded_calls"]))
+        console.print(table)
+        top = [i for i in row["items"] if i["cost_usd"] >= 0.005][:8]
+        if top:
+            console.print(Text("  Billed as: " + "; ".join(f"{i['item']} {usd(i['cost_usd'])}" for i in top), style="dim"))
+        for note in row["notes"]:
+            console.print(Text(f"  {note}", style="dim"))
+        console.print()
+    console.print(Text(f"UTC days {start} to {until - dt.timedelta(days=1)}. Recorded: every stored reply and call "
+                       "(stopped, failed or lost calls have no usage). Billed: each provider's own report, "
+                       "which lags by up to a day.", style="dim"))
 
 
 @app.command("import-data")

@@ -19,6 +19,11 @@ Settings are environment variables, read from `backend/.env` (copy [`.env.exampl
 | `CHROMA_DIR` | No | Vector store directory (default `backend/chroma_db`) |
 | `CRUCIBLE_CALLER` | No | For the CLI and the MCP server: the project they run for, recorded with every model call so `crucible spend` can sum cost by project. brunna's `BRUNNA_CALLER`, when set, comes first; otherwise calls are recorded as unknown |
 | `CRUCIBLE_REQUIRE_CALLER` | No | `1`: the CLI and the MCP server refuse to call a model when neither `BRUNNA_CALLER` nor `CRUCIBLE_CALLER` names the project (reading, listing and `crucible spend` still work). The web UI is never refused |
+| `XAI_MANAGEMENT_KEY` | No | For `crucible spend --reconcile`: an xAI management key with billing read only. Reads what xAI billed the app's `XAI_API_KEY` |
+| `OPENAI_ADMIN_KEY` | No | For `crucible spend --reconcile`: an OpenAI organization Admin key, made **read-only**. Reads what OpenAI billed the project the app's `OPENAI_API_KEY` belongs to |
+| `ANTHROPIC_ORG_KEY` | No | For `crucible spend --reconcile`: an Anthropic Admin API key (`sk-ant-admin…`; organizations only, not individual accounts). Reads the organization's cost report |
+| `GOOGLE_USAGE_CREDENTIALS` | No | For `crucible spend --reconcile`: path to a Google Cloud service account key file (roles Monitoring Viewer, BigQuery Data Viewer and BigQuery Job User; keep it outside the repository). Reads Gemini request counts from Cloud Monitoring and cost from the Cloud Billing export to BigQuery |
+| `GOOGLE_BILLING_DATASET` | No | The BigQuery dataset the Cloud Billing export writes to (default `billing_export`) |
 | `CRUCIBLE_ALLOW_REMOTE_CONFIG` | No | Let non-loopback clients use the API-key endpoint. Docker Compose sets it, since it publishes on `127.0.0.1` only |
 
 \* Keys can also be set at runtime in **Control Panel → API Keys**, which writes them to `backend/.env`. That endpoint only accepts requests from the local machine.

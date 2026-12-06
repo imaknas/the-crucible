@@ -58,6 +58,9 @@ dependencies = [
   "httpx>=0.28.1",
   "numpy>=2.5.4",
   "starlette>=1.9.0",
+  # Google's usage and cost for `spend --reconcile`: a service account's
+  # access token (app/billing).
+  "google-auth[requests]>=2.62.0",
   # Not imported: sentence-transformers needs it. Declared so its source can be
   # chosen below.
   "torch>=2.14.1",
