@@ -18,28 +18,44 @@ DEFAULT_PRICES = DATA / "prices.json"
 
 @dataclass(frozen=True)
 class Price:
-    """USD per 1M tokens."""
+    """USD per 1M tokens, and per 1,000 web searches."""
 
     input: float
     output: float
     # Cache-hit price; None = the provider lists none (billed as input).
     cached_input: Optional[float] = None
     # Price of writing a cache entry, where the provider charges for it
-    # (Anthropic: 1.25x input for the 5-minute entries the app writes);
-    # None = writes are billed as input (OpenAI, Google, xAI).
+    # (Anthropic: 1.25x input for the 5-minute entries the app writes;
+    # OpenAI's GPT-6 models: 1.25x for 30-minute entries); None = writes are
+    # billed as input (Google, xAI).
     cache_write: Optional[float] = None
+    # USD per 1,000 searches the provider bills (ChatProvider.billed_searches);
+    # None = none per search (Gemini: the first 5,000 a month are free).
+    web_search: Optional[float] = None
+    # Prices for a request whose input reaches `long_context_from` tokens,
+    # cached and written ones included: the whole request is billed at them
+    # (OpenAI above 272K, xAI from 200K).
+    long_context_from: Optional[int] = None
+    long_context: Optional["Price"] = None
+
+    def for_input(self, input_tokens: int) -> "Price":
+        """The prices a request with this many input tokens is billed at."""
+        if self.long_context and self.long_context_from is not None and input_tokens >= self.long_context_from:
+            return self.long_context
+        return self
 
     def cost(self, input_tokens: int, output_tokens: int, cached_tokens: int = 0,
-             written_tokens: int = 0) -> float:
+             written_tokens: int = 0, searches: int = 0) -> float:
         """`input_tokens` includes cached and written ones, as LangChain reports it."""
-        cached = min(cached_tokens, input_tokens) if self.cached_input is not None else 0
-        written = min(written_tokens, input_tokens - cached) if self.cache_write is not None else 0
+        price = self.for_input(input_tokens)
+        cached = min(cached_tokens, input_tokens) if price.cached_input is not None else 0
+        written = min(written_tokens, input_tokens - cached) if price.cache_write is not None else 0
         return (
-            (input_tokens - cached - written) * self.input
-            + cached * (self.cached_input or 0.0)
-            + written * (self.cache_write or 0.0)
-            + output_tokens * self.output
-        ) / 1_000_000
+            (input_tokens - cached - written) * price.input
+            + cached * (price.cached_input or 0.0)
+            + written * (price.cache_write or 0.0)
+            + output_tokens * price.output
+        ) / 1_000_000 + searches * (self.web_search or 0.0) / 1000
 
 
 @dataclass(frozen=True)
@@ -58,8 +74,11 @@ class ModelPrice:
 
 
 def _price(d: Mapping[str, Any]) -> Price:
+    long = d.get("long_context")
     return Price(input=d["input"], output=d["output"], cached_input=d.get("cached_input"),
-                 cache_write=d.get("cache_write"))
+                 cache_write=d.get("cache_write"), web_search=d.get("web_search"),
+                 long_context_from=long["from_input_tokens"] if long else None,
+                 long_context=_price(long) if long else None)
 
 
 def load_prices(path: Path = DEFAULT_PRICES) -> dict[str, ModelPrice]:
@@ -108,12 +127,13 @@ class PriceBook:
         model_id = self.resolve(model_name)
         return self._prices[model_id].on(self.day) if model_id else None
 
-    def cost(self, model_name: str, usage: Mapping[str, Any]) -> Optional[float]:
-        """Cost of a LangChain usage_metadata dict; None if the model is unpriced."""
+    def cost(self, model_name: str, usage: Mapping[str, Any], searches: int = 0) -> Optional[float]:
+        """Cost of a LangChain usage_metadata dict and the web searches the
+        reply was billed for; None if the model is unpriced."""
         price = self.price(model_name)
         if price is None:
             return None
         details = usage.get("input_token_details") or {}
         cached = details.get("cache_read", 0) or 0
         return price.cost(usage.get("input_tokens", 0), usage.get("output_tokens", 0), cached,
-                          written_tokens(details))
+                          written_tokens(details), searches)

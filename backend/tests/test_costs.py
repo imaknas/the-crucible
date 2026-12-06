@@ -59,6 +59,54 @@ def test_cost_counts_cache_writes_at_the_write_price():
     assert BOOK.cost("cheap-1", whole) == pytest.approx(0.4 * 1.0 + 0.6 * 0.1)
 
 
+def test_a_request_past_the_long_context_threshold_is_billed_whole_at_the_long_prices():
+    """xAI bills every token of a request whose prompt reaches 200K at the
+    higher prices (its usage report: the two grok-4.7 replies past 200K were
+    the two requests at $4 / $1 / $12)."""
+    long = Price(4.0, 12.0, cached_input=1.0)
+    book = PriceBook({"grok-x": ModelPrice(Price(2.0, 6.0, cached_input=0.5, long_context_from=200_000,
+                                                 long_context=long), source="test")}, day="2026-12-06")
+    below = {"input_tokens": 199_999, "output_tokens": 1_000, "input_token_details": {"cache_read": 100_000}}
+    at = {"input_tokens": 200_000, "output_tokens": 1_000, "input_token_details": {"cache_read": 100_000}}
+    assert book.cost("grok-x", below) == pytest.approx((99_999 * 2.0 + 100_000 * 0.5 + 1_000 * 6.0) / 1e6)
+    assert book.cost("grok-x", at) == pytest.approx((100_000 * 4.0 + 100_000 * 1.0 + 1_000 * 12.0) / 1e6)
+
+
+def test_billed_searches_are_priced_per_thousand():
+    book = PriceBook({"gpt-x": ModelPrice(Price(2.0, 10.0, web_search=10.0), source="test"),
+                      "gemini-x": ModelPrice(Price(3.0, 15.0), source="test")}, day="2026-12-06")
+    none = {"input_tokens": 0, "output_tokens": 0}
+    assert book.cost("gpt-x", none, searches=44) == pytest.approx(0.44)
+    # No per-search price (Gemini's first 5,000 a month are free): nothing added.
+    assert book.cost("gemini-x", none, searches=44) == 0
+
+
+def test_the_price_list_has_the_rules_the_bills_showed():
+    from app.catalog.prices import load_prices
+
+    prices = load_prices()
+    sol = prices["gpt-6.2-sol"].current
+    # OpenAI writes cache entries at 1.25x input, above 272K at the long prices.
+    assert sol.cache_write == pytest.approx(sol.input * 1.25)
+    assert sol.for_input(272_000) is sol and sol.for_input(272_001).input == 4.0
+    assert prices["grok-4.7"].current.for_input(200_000).output == 12.0
+    assert sol.web_search == 10.0 and prices["grok-4.7"].current.web_search == 5.0
+    assert prices["claude-sonnet-5-5"].current.web_search == 10.0
+    assert prices["gemini-4-neon"].current.web_search is None
+
+
+def test_a_reply_costs_its_tokens_and_the_searches_it_was_billed_for():
+    from app.services.metrics import message_metrics
+
+    steps = [{"type": "web_search_call", "id": f"ws{i}", "action": {"type": kind}}
+             for i, kind in enumerate(["search", "search", "open_page"])]
+    reply = AIMessage(content=steps + [{"type": "text", "text": "Answer"}], name="gpt-6.2-sol",
+                      usage_metadata={"input_tokens": 1_000, "output_tokens": 100, "total_tokens": 1_100})
+    m = message_metrics(reply, day="2026-12-06")
+    assert m["web_searches"] == 2
+    assert m["cost_usd"] == pytest.approx((1_000 * 2.0 + 100 * 10.0) / 1e6 + 2 * 10.0 / 1000)
+
+
 def test_every_anthropic_price_has_its_cache_write_price():
     from app.catalog.prices import load_prices
 

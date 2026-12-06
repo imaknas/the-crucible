@@ -32,6 +32,25 @@ class ChatProvider(Protocol):
         """`llm` with the provider's native web-search tool bound."""
         ...
 
+    def billed_searches(self, message: Any) -> int:
+        """How many web searches the provider bills for this reply, counted
+        the way its bill counts them (0 for a reply that searched nothing)."""
+        ...
+
+
+def _blocks(message: Any, kind: str) -> list:
+    content = getattr(message, "content", None)
+    return [b for b in content if isinstance(b, dict) and b.get("type") == kind] if isinstance(content, list) else []
+
+
+def billed_searches(message: Any, model: Optional[str]) -> int:
+    """The web searches a reply by `model` is billed for; 0 when the model's
+    family is unknown."""
+    from app.registry import family_of
+
+    provider = PROVIDERS.get(family_of(model) or "")
+    return provider.billed_searches(message) if provider else 0
+
 
 # Every turn re-sends the whole conversation, so the prefix is cached: a
 # breakpoint on the last block (what the API's automatic caching does) makes
@@ -107,7 +126,8 @@ def _caching_chat_openai():
     from langchain_openai import ChatOpenAI
 
     class CachingChatOpenAI(ChatOpenAI):
-        """ChatOpenAI whose requests keep the implicit cache breakpoint reusable."""
+        """ChatOpenAI whose requests keep the implicit cache breakpoint
+        reusable, and whose streamed replies count their usage once."""
 
         def _get_request_payload(self, input_, *, stop=None, **kwargs):
             payload = super()._get_request_payload(input_, stop=stop, **kwargs)
@@ -117,7 +137,44 @@ def _caching_chat_openai():
                 split_request_notes(payload["input"], role="developer")
             return payload
 
+        def _stream(self, *args, **kwargs):
+            usage = None
+            for chunk in super()._stream(*args, **kwargs):
+                usage = _take_usage(chunk) or usage
+                yield chunk
+            if usage:
+                yield _usage_chunk(usage)
+
+        async def _astream(self, *args, **kwargs):
+            usage = None
+            async for chunk in super()._astream(*args, **kwargs):
+                usage = _take_usage(chunk) or usage
+                yield chunk
+            if usage:
+                yield _usage_chunk(usage)
+
     return CachingChatOpenAI
+
+
+# A streamed reply's usage is the sum of its chunks' usage. OpenAI's Chat
+# Completions stream gives the request's totals more than once (the last
+# content chunk and the usage chunk both carried them for gpt-6.2-sol): every
+# such reply recorded twice the tokens OpenAI billed (OpenAI's usage report,
+# 2026-11-29 to 12-05). Each chunk's usage is a total, so the last one is
+# kept and reported once.
+def _take_usage(chunk: Any) -> Any:
+    message = getattr(chunk, "message", None)
+    usage = getattr(message, "usage_metadata", None)
+    if usage:
+        message.usage_metadata = None
+    return usage
+
+
+def _usage_chunk(usage: Any) -> Any:
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+
+    return ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=usage))
 
 
 @dataclass(frozen=True)
@@ -194,6 +251,12 @@ class OpenAIProvider:
     def with_web_search(self, llm: Any) -> Runnable:
         return llm.bind_tools([{"type": "web_search_preview"}])
 
+    def billed_searches(self, message: Any) -> int:
+        # Billed per search; opening a page or finding in it is free (each
+        # day's search actions equal the bill's "web search tool calls",
+        # 2026-11-28 to 12-06).
+        return sum(1 for b in _blocks(message, "web_search_call") if (b.get("action") or {}).get("type") == "search")
+
 
 # The Anthropic API needs max_tokens, and LangChain sends 4,096 for a model
 # it has no profile of. That counts thinking and server-tool turns too: a
@@ -241,6 +304,12 @@ class AnthropicProvider:
         code_execution = entry.capabilities.get("code_execution") if entry else None
         return llm.bind_tools([anthropic_web_search_tool(code_execution)])
 
+    def billed_searches(self, message: Any) -> int:
+        # Each search is one use. Searches run from code execution
+        # (programmatic tool calling) don't show in the reply, so this can
+        # be short of the bill.
+        return sum(1 for b in _blocks(message, "server_tool_use") if b.get("name") == "web_search")
+
 
 # Gemini 3.6+ ignores sampling parameters and the upcoming models reject
 # requests that carry them, but langchain-google-genai fills in
@@ -278,6 +347,13 @@ class GoogleProvider:
 
     def with_web_search(self, llm: Any) -> Runnable:
         return llm.bind_tools([{"google_search": {}}])
+
+    def billed_searches(self, message: Any) -> int:
+        # The queries Google ran for the reply. The first 5,000 grounded
+        # requests a month are free, so prices.json has no per-search price
+        # for Gemini and these cost nothing in a reply's metrics.
+        grounding = (getattr(message, "response_metadata", None) or {}).get("grounding_metadata") or {}
+        return len(grounding.get("web_search_queries") or [])
 
 
 # xAI caches the longest run of leading messages that matches an earlier
@@ -344,6 +420,12 @@ class XAIProvider:
         from app.catalog.sources import XAI_WEB_SEARCH_TOOL
 
         return llm.bind_tools([dict(XAI_WEB_SEARCH_TOOL)])
+
+    def billed_searches(self, message: Any) -> int:
+        # Every search step is billed, opening a page and finding in it
+        # included (they add up to the bill's "Web searches" on 2026-12-04
+        # and 12-06).
+        return len(_blocks(message, "web_search_call"))
 
 
 # Keyed by MODEL_REGISTRY[...]["family"].

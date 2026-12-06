@@ -14,8 +14,11 @@ cost is unknown, never guessed.
 Every client gets the same ``metrics`` object, or None for a reply that
 recorded neither timing nor usage (one written before this existed):
     {ttft_ms, total_ms, input_tokens, output_tokens, reasoning_tokens,
-     cached_input_tokens, cost_usd, helpers}
+     cached_input_tokens, web_searches, cost_usd, helpers}
 Reasoning and cached tokens are part of output and input, not added to them.
+``web_searches`` is how many searches the provider bills the reply for, as
+its bill counts them (llm/providers ``billed_searches``); ``cost_usd``
+includes them where the price list has a per-search price.
 Times, tokens and cost_usd cover the answering model's call only. The other
 calls the same run made before it (a history summary, document grading,
 recall) are ``helpers`` (``usage_summary``), or None when there were none:
@@ -38,6 +41,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.runnables.config import merge_configs
 
 from app.catalog.prices import ModelPrice, PriceBook, load_prices
+from app.llm.providers import billed_searches
 from app.services.caller import current_caller, current_caller_source
 from app.services.message_format import message_model
 from app.services.recall import INTERNAL_TAG
@@ -292,6 +296,7 @@ def message_metrics(
 
     input_tokens = _int(usage.get("input_tokens"))
     output_tokens = _int(usage.get("output_tokens"))
+    searches = billed_searches(msg, message_model(msg))
     cost = None
     if usage and input_tokens is not None and output_tokens is not None:
         book = PriceBook(prices if prices is not None else current_prices(), day or time.strftime("%Y-%m-%d"))
@@ -301,7 +306,7 @@ def message_metrics(
         served = (getattr(msg, "response_metadata", None) or {}).get("model_name")
         model = served if isinstance(served, str) and book.resolve(served) else message_model(msg)
         if model:
-            cost = book.cost(model, usage)
+            cost = book.cost(model, usage, searches)
     return {
         "ttft_ms": _int(timing.get("ttft_ms")),
         "total_ms": _int(timing.get("total_ms")),
@@ -309,6 +314,7 @@ def message_metrics(
         "output_tokens": output_tokens,
         "reasoning_tokens": _int((usage.get("output_token_details") or {}).get("reasoning")),
         "cached_input_tokens": _int((usage.get("input_token_details") or {}).get("cache_read")),
+        "web_searches": searches,
         "cost_usd": cost,
         "helpers": usage_summary(helper_calls or [], day=day, prices=prices) if isinstance(helper_calls, list) else None,
     }

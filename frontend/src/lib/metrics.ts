@@ -36,6 +36,8 @@ export interface ReplyMetrics {
   output_tokens: number | null;
   reasoning_tokens: number | null;
   cached_input_tokens: number | null;
+  /** Web searches the provider bills the reply for (included in cost_usd where priced); absent in older payloads. */
+  web_searches?: number;
   cost_usd: number | null;
   /** The other calls made for this reply; null (or absent, older payloads) for none. */
   helpers?: UsageSummary | null;
