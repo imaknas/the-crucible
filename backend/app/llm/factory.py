@@ -91,6 +91,21 @@ class ProviderModelFactory:
         return llm
 
 
+class KeyRefreshing:
+    """A ModelFactory that brings the keys up to date (``refresh``, a
+    core.keyfile.KeyFile's) before ``inner`` builds a model, so the next
+    call uses the key .env holds now, not the one it held when the process
+    started."""
+
+    def __init__(self, inner: ModelFactory, refresh: Callable[[], Any]):
+        self.inner = inner
+        self.refresh = refresh
+
+    def chat(self, model_id: str, toggles: Optional[Mapping[str, Any]] = None, **kwargs: Any) -> Runnable:
+        self.refresh()
+        return self.inner.chat(model_id, toggles, **kwargs)
+
+
 class CallableModelFactory:
     """Adapts ``fn(model_id, toggles) -> model`` to ModelFactory, for tests and scripts.
 

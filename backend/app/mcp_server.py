@@ -85,19 +85,33 @@ def _in_flight():
             _IN_FLIGHT[0] -= 1
 
 
+# backend/.env, kept in step with the file (core/keyfile.py): set by the
+# entry point when there is one; None as a service (keys from the
+# environment) and in tests.
+KEYS: Optional[Any] = None
+
+
+def _refresh_keys() -> None:
+    if KEYS is not None:
+        KEYS.refresh()
+
+
 def _quiet(fn):
     """Keep any stray print() off stdout, which is the stdio transport, and
-    count the call while it runs."""
+    count the call while it runs. The keys are brought up to date first, so
+    what a tool reports (a key available or not) is what .env holds now."""
     if inspect.iscoroutinefunction(fn):
 
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):
+            _refresh_keys()
             with _in_flight(), arena_svc.stdout_to_stderr():
                 return await fn(*args, **kwargs)
     else:
 
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
+            _refresh_keys()
             with _in_flight(), arena_svc.stdout_to_stderr():
                 return fn(*args, **kwargs)
 
@@ -1612,13 +1626,18 @@ async def list_jobs() -> Dict[str, Any]:
 
 
 if __name__ == "__main__":
-    from dotenv import load_dotenv
-
     # The entry point reads backend/.env; importing this module (tests) doesn't.
+    # A server runs for days: a key changed in the file afterwards is read
+    # again before the next tool call and the next model call, without a restart.
+    from app.core.keyfile import KeyFile
     from app.core.storage import env_file
+    from app.llm.factory import KeyRefreshing, default_model_factory, install_model_factory
+    from app.services.keys import KEY_NAMES
 
     if path := env_file():
-        load_dotenv(path)
+        KEYS = KeyFile(path, KEY_NAMES)
+        KEYS.load()
+        install_model_factory(KeyRefreshing(default_model_factory(), KEYS.refresh))
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
     from app.core.storage import Storage, set_storage
 
