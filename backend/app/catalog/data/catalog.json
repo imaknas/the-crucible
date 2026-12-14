@@ -2,6 +2,7 @@
  "models": [
   {
    "capabilities": {
+    "async_tools": true,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -31,7 +32,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -41,6 +42,7 @@
   },
   {
    "capabilities": {
+    "async_tools": true,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -70,7 +72,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -80,6 +82,7 @@
   },
   {
    "capabilities": {
+    "async_tools": true,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -109,7 +112,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -119,6 +122,7 @@
   },
   {
    "capabilities": {
+    "async_tools": false,
     "batch": true,
     "citations": true,
     "code_execution": false,
@@ -142,7 +146,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -152,6 +156,7 @@
   },
   {
    "capabilities": {
+    "async_tools": true,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -181,7 +186,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -191,6 +196,7 @@
   },
   {
    "capabilities": {
+    "async_tools": false,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -218,7 +224,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -228,6 +234,7 @@
   },
   {
    "capabilities": {
+    "async_tools": false,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -256,7 +263,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -266,6 +273,7 @@
   },
   {
    "capabilities": {
+    "async_tools": false,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -295,7 +303,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -305,6 +313,7 @@
   },
   {
    "capabilities": {
+    "async_tools": true,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -334,7 +343,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -344,6 +353,7 @@
   },
   {
    "capabilities": {
+    "async_tools": true,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -373,7 +383,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -383,6 +393,7 @@
   },
   {
    "capabilities": {
+    "async_tools": true,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -412,7 +423,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -443,7 +454,7 @@
    "released": "2025-09-29",
    "shutdown_date": null,
    "sources": {},
-   "status": "listed",
+   "status": "unlisted",
    "verification": {
     "chat_checked": "2026-11-10",
     "chat_ok": true,
@@ -455,6 +466,7 @@
   },
   {
    "capabilities": {
+    "async_tools": false,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -483,7 +495,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -493,6 +505,7 @@
   },
   {
    "capabilities": {
+    "async_tools": true,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -522,7 +535,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -532,6 +545,7 @@
   },
   {
    "capabilities": {
+    "async_tools": true,
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -561,7 +575,7 @@
    "sources": {},
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-10",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
     "error": null,
     "served_as": null,
@@ -1059,6 +1073,29 @@
     "context_caching": false,
     "thinking": true
    },
+   "display_name": "Nano Banana 3",
+   "id": "gemini-nano-banana-3",
+   "input_limit": 131072,
+   "output_limit": 65536,
+   "provider": "google",
+   "released": null,
+   "shutdown_date": null,
+   "sources": {},
+   "status": "listed",
+   "verification": {
+    "chat_checked": "2026-12-14",
+    "chat_ok": true,
+    "error": null,
+    "served_as": null,
+    "web_search_checked": "2026-12-14",
+    "web_search_ok": true
+   }
+  },
+  {
+   "capabilities": {
+    "context_caching": false,
+    "thinking": true
+   },
    "display_name": "Gemini Omni 1.1 Flash",
    "id": "gemini-omni-1.1-flash",
    "input_limit": 131072,
@@ -1492,7 +1529,7 @@
     "input_limit": "openai docs (400,000 context window − 128,000 max output): https://developers.openai.com/api/docs/models/gpt-5",
     "output_limit": "openai docs: https://developers.openai.com/api/docs/models/gpt-5"
    },
-   "status": "listed",
+   "status": "unlisted",
    "verification": {
     "chat_checked": "2026-11-10",
     "chat_ok": true,
@@ -1517,7 +1554,7 @@
     "input_limit": "openai docs (400,000 context window − 128,000 max output): https://developers.openai.com/api/docs/models/gpt-5-mini",
     "output_limit": "openai docs: https://developers.openai.com/api/docs/models/gpt-5-mini"
    },
-   "status": "listed",
+   "status": "unlisted",
    "verification": {
     "chat_checked": "2026-11-10",
     "chat_ok": true,
@@ -1542,7 +1579,7 @@
     "input_limit": "openai docs (400,000 context window − 128,000 max output): https://developers.openai.com/api/docs/models/gpt-5-nano",
     "output_limit": "openai docs: https://developers.openai.com/api/docs/models/gpt-5-nano"
    },
-   "status": "listed",
+   "status": "unlisted",
    "verification": {
     "chat_checked": "2026-11-10",
     "chat_ok": true,
@@ -1567,7 +1604,7 @@
     "input_limit": "openai docs (400,000 context window − 272,000 max output): https://developers.openai.com/api/docs/models/gpt-5-pro",
     "output_limit": "openai docs: https://developers.openai.com/api/docs/models/gpt-5-pro"
    },
-   "status": "listed",
+   "status": "unlisted",
    "verification": {
     "chat_checked": "2026-11-28",
     "chat_ok": true,
@@ -1649,9 +1686,9 @@
    },
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-28",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
-    "error": "web search: HTTP 429: Rate limit reached for gpt-5.2-pro in organization org-… on tokens per min (TPM): Limit 400000, Used 375208, Requested 27064. Please try again in 341ms. Visit https://platform.openai.com/account/rate-",
+    "error": "web search: HTTP 429: Rate limit reached for gpt-5.2-pro in organization org-… on tokens per min (TPM): Limit 400000, Used 369945, Requested 30729. Please try again in 102ms. Visit https://platform.openai.com/account/rate-",
     "served_as": null,
     "web_search_checked": null,
     "web_search_ok": null
@@ -1767,9 +1804,9 @@
    },
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-11-28",
+    "chat_checked": "2026-12-14",
     "chat_ok": true,
-    "error": "web search: timed out (ReadTimeout)",
+    "error": "web search: HTTP 429: Rate limit reached for gpt-5.4-pro in organization org-… on tokens per min (TPM): Limit 400000, Used 376704, Requested 35001. Please try again in 1.756s. Visit https://platform.openai.com/account/rate",
     "served_as": null,
     "web_search_checked": null,
     "web_search_ok": null
@@ -2010,6 +2047,28 @@
   },
   {
    "capabilities": {
+    "api": "chat_completions"
+   },
+   "display_name": "gpt-6-luna-healthcare",
+   "id": "gpt-6-luna-healthcare",
+   "input_limit": null,
+   "output_limit": null,
+   "provider": "openai",
+   "released": "2026-11-19",
+   "shutdown_date": null,
+   "sources": {},
+   "status": "listed",
+   "verification": {
+    "chat_checked": "2026-12-14",
+    "chat_ok": true,
+    "error": null,
+    "served_as": null,
+    "web_search_checked": "2026-12-14",
+    "web_search_ok": true
+   }
+  },
+  {
+   "capabilities": {
     "api": "chat_completions",
     "reasoning_effort": [
      "low",
@@ -2125,6 +2184,28 @@
   },
   {
    "capabilities": {
+    "api": "chat_completions"
+   },
+   "display_name": "gpt-6.1-terra-healthcare",
+   "id": "gpt-6.1-terra-healthcare",
+   "input_limit": null,
+   "output_limit": null,
+   "provider": "openai",
+   "released": "2026-11-19",
+   "shutdown_date": null,
+   "sources": {},
+   "status": "listed",
+   "verification": {
+    "chat_checked": "2026-12-14",
+    "chat_ok": true,
+    "error": null,
+    "served_as": null,
+    "web_search_checked": "2026-12-14",
+    "web_search_ok": true
+   }
+  },
+  {
+   "capabilities": {
     "api": "chat_completions",
     "reasoning_effort": [
      "low",
@@ -2231,6 +2312,59 @@
   },
   {
    "capabilities": {
+    "api": "chat_completions",
+    "reasoning_effort": [
+     "low",
+     "medium",
+     "high",
+     "xhigh"
+    ]
+   },
+   "display_name": "gpt-6.3-astra",
+   "id": "gpt-6.3-astra",
+   "input_limit": 922000,
+   "output_limit": 128000,
+   "provider": "openai",
+   "released": "2026-12-06",
+   "shutdown_date": null,
+   "sources": {
+    "input_limit": "openai docs (1,050,000 context window − 128,000 max output): https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+    "output_limit": "openai docs: https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+   },
+   "status": "listed",
+   "verification": {
+    "chat_checked": "2026-12-14",
+    "chat_ok": true,
+    "error": null,
+    "served_as": null,
+    "web_search_checked": "2026-12-14",
+    "web_search_ok": true
+   }
+  },
+  {
+   "capabilities": {
+    "api": "chat_completions"
+   },
+   "display_name": "gpt-6.3-astra-healthcare",
+   "id": "gpt-6.3-astra-healthcare",
+   "input_limit": null,
+   "output_limit": null,
+   "provider": "openai",
+   "released": "2026-12-05",
+   "shutdown_date": null,
+   "sources": {},
+   "status": "listed",
+   "verification": {
+    "chat_checked": "2026-12-14",
+    "chat_ok": true,
+    "error": null,
+    "served_as": null,
+    "web_search_checked": "2026-12-14",
+    "web_search_ok": true
+   }
+  },
+  {
+   "capabilities": {
     "api": "chat_completions"
    },
    "display_name": "o1",
@@ -2294,7 +2428,7 @@
     "input_limit": "openai docs (200,000 context window − 100,000 max output): https://developers.openai.com/api/docs/models/o3",
     "output_limit": "openai docs: https://developers.openai.com/api/docs/models/o3"
    },
-   "status": "listed",
+   "status": "unlisted",
    "verification": {
     "chat_checked": "2026-11-10",
     "chat_ok": true,
@@ -2630,5 +2764,5 @@
    }
   }
  ],
- "synced": "2026-11-28"
+ "synced": "2026-12-14"
 }

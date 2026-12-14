@@ -8,10 +8,16 @@ CATALOG = load_catalog()
 
 def test_every_registry_model_is_listed_and_answered_a_real_call():
     problems = []
-    for model_id in MODEL_REGISTRY:
+    for model_id, cfg in MODEL_REGISTRY.items():
         entry = CATALOG.get(model_id)
         if entry is None:
             problems.append(f"{model_id}: not in catalog (run `crucible catalog-sync`)")
+        elif cfg.get("desc") == "Legacy":
+            # Kept for the checkpoints that name it, not offered: a provider
+            # may stop listing it (OpenAI dropped gpt-5-mini and -nano in
+            # 2026-12) and removing it would break those threads.
+            if not entry.verification.chat_ok:
+                problems.append(f"{model_id}: never answered a real call")
         elif not entry.usable:
             problems.append(f"{model_id}: {entry.status}, chat_ok={entry.verification.chat_ok} {entry.verification.error or ''}")
     assert not problems, "\n".join(problems)

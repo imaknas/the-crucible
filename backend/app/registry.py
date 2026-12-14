@@ -21,6 +21,14 @@ from app.catalog.names import is_dated_snapshot, listed_id
 # window. Anthropic values are 70% of the window reported by the models API.
 MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
     # ─── OpenAI ────────────────────────────────────────────────
+    "gpt-6.3-astra": {
+        "family": "openai",
+        "id": "gpt-6.3-astra",
+        "name": "GPT-6.3 Astra",
+        "desc": "Flagship",
+        "limit": 100_000,
+        "native_search": True,
+    },
     "gpt-6.2-astra": {
         "family": "openai",
         "id": "gpt-6.2-astra",
@@ -410,7 +418,7 @@ REFEREE_MODELS = [*DEFAULT_ARENA_MODELS, "grok-4.7"]
 # capable (catalog/data/positioning.json, tier "top"). Policy on top of that
 # fact; tests/test_positioning.py keeps the two in step.
 REVIEWER_MODELS = {
-    "openai": "gpt-6.2-astra",
+    "openai": "gpt-6.3-astra",
     "anthropic": "claude-fable-5-2",
     "google": "gemini-4-carbon",
     "xai": "grok-4.7",
