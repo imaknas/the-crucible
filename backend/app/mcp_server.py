@@ -250,6 +250,10 @@ async def invoke_arena(
     model, synthesize=false), an arena turn, or a Deliberation; or, with
     join_turn, add models to a turn already answered.
 
+    Call it directly, also when it takes minutes: a client that supports
+    background tasks, or the platform in front of this server, runs a long
+    call in the background and hands back its result when it is done.
+
     Returns {thread_id, new_thread, turn_id, answers: [{model, model_name,
     content, checkpoint_id, error, metrics, angle, parent_checkpoint_id,
     attached_documents, retrieved, notices}], synthesis: answer + legend |
@@ -263,7 +267,7 @@ async def invoke_arena(
     input_tokens, output_tokens, reasoning_tokens, cached_input_tokens,
     cost_usd, unpriced}, or null.
     A model still answering at the time limit (5 minutes, 15 at high or
-    max effort, three times that when run with start_job) is reported as
+    max effort, three times that when run as a job) is reported as
     timed out; it keeps running, and its reply is added to the turn (with
     its cost) when it arrives: read it with get_thread_messages. One still
     answering 30 minutes after the turn started is stopped.
@@ -419,6 +423,10 @@ async def synthesize_answers(
     list_answer_components first), or answer your question about them. The
     answers may come from any branches.
 
+    Call it directly, also when it takes minutes: a client that supports
+    background tasks, or the platform in front of this server, runs a long
+    call in the background and hands back its result when it is done.
+
     Returns {thread_id, parent_checkpoint_id, answers: [answer] (exactly the
     ones synthesized), synthesis: answer + legend, warnings}. The
     synthesizer reads the answers as "Answer A", "Answer B", … (one turn's
@@ -476,6 +484,10 @@ async def list_answer_components(
     where answers say the same thing. Nothing is written to the thread.
     Pass the texts you want to synthesize_answers(mode="checklist", keep=...).
 
+    Call it directly, also when it takes minutes: a client that supports
+    background tasks, or the platform in front of this server, runs a long
+    call in the background and hands back its result when it is done.
+
     Returns {thread_id, components: [{text, sources: [model names]}],
     usage}. The model reads the answers by letter; sources are given back
     as the models' names. `usage` is what the call cost ({calls, kinds, input_tokens,
@@ -503,6 +515,10 @@ async def review_answers(thread_id: str, checkpoint_ids: Optional[List[str]] = N
     author scores the others (never its own) from 1 to 10 with a reason,
     without model names and in its own order. Stored on the thread. One
     model call per author.
+
+    Call it directly, also when it takes minutes: a client that supports
+    background tasks, or the platform in front of this server, runs a long
+    call in the background and hands back its result when it is done.
 
     Returns {review_key, thread_id, checkpoint_ids, question, answers: [{label,
     checkpoint_id, model, model_name, average, scores: [{reviewer,
@@ -552,6 +568,10 @@ async def check_issues(thread_id: str, checkpoint_id: str, models: Optional[List
     verdicts are side by side, never tallied: read the ones that disagree
     yourself. A verdict marked `own` is on a problem the checker's own model
     raised. Stored on the thread. One model call per checker.
+
+    Call it directly, also when it takes minutes: a client that supports
+    background tasks, or the platform in front of this server, runs a long
+    call in the background and hands back its result when it is done.
 
     Returns {thread_id, checkpoint_id, question, documents, source_truncated,
     checkers: [{model, model_name}], issues: [{number, problem, raised_by
@@ -669,6 +689,10 @@ async def run_debate(
     take several minutes; rounds are numbered from 0 (round 0 is each
     model's independent answer).
 
+    Call it directly, also when it takes minutes: a client that supports
+    background tasks, or the platform in front of this server, runs a long
+    call in the background and hands back its result when it is done.
+
     Returns {session_id, thread_id, labels, rounds, converged, synthesis,
     failed, errors, status, warnings}: see continue_debate; warnings name a
     judge or synthesizer that is also debating (it may favour its own
@@ -777,6 +801,10 @@ async def continue_debate(
     round's prompts. The session's auto-synthesis, if set, is rewritten over
     every round. Refused while another client runs the debate.
 
+    Call it directly, also when it takes minutes: a client that supports
+    background tasks, or the platform in front of this server, runs a long
+    call in the background and hands back its result when it is done.
+
     Returns {session_id, thread_id, labels: {model: label the models saw},
     rounds: [{round, responses: {model: text}, errors: {model: message},
     convergence_score, verdict, metrics: {model: metrics}, judge_usage}]
@@ -828,6 +856,10 @@ async def redirect_debate(
     shows which rounds answered which question. Refused while another client
     runs the debate.
 
+    Call it directly, also when it takes minutes: a client that supports
+    background tasks, or the platform in front of this server, runs a long
+    call in the background and hands back its result when it is done.
+
     Returns the same shape as continue_debate.
 
     Args:
@@ -868,6 +900,10 @@ async def synthesize_debate(
     reasoning_effort: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Write (or rewrite) a debate's argument map from every round.
+
+    Call it directly, also when it takes minutes: a client that supports
+    background tasks, or the platform in front of this server, runs a long
+    call in the background and hands back its result when it is done.
 
     Returns {session_id, synthesis: answer} (answer.error is set when the
     synthesizer failed or ran out of time; content is then what arrived).
@@ -1041,6 +1077,10 @@ async def summarize_subtree(
     """Summarize a node and everything that branches from it, stored on the
     node (get_thread_tree shows it as subtree_summary). One summarizer call;
     nothing is added to the conversation.
+
+    Call it directly, also when it takes minutes: a client that supports
+    background tasks, or the platform in front of this server, runs a long
+    call in the background and hands back its result when it is done.
 
     Returns {thread_id, node_id, summary, model, nodes, usage} (summary null
     after clear; `usage` is what the call cost, as in review_answers).
@@ -1367,6 +1407,10 @@ async def replay_case(case_id: str, models: Optional[List[str]] = None) -> Dict[
     voted best when the model is new to the case. Costs one model call per
     model; the result names the cost. Stored with the case.
 
+    Call it directly, also when it takes minutes: a client that supports
+    background tasks, or the platform in front of this server, runs a long
+    call in the background and hands back its result when it is done.
+
     Returns {replay_id, case_id, title, question, thread_id, created_at,
     models, total (time, tokens and cost summed), results: [{model,
     model_name, content, checkpoint_id, error, metrics, baseline: {model,
@@ -1533,11 +1577,13 @@ MAX_WAIT_S = 60
 @mcp.tool()
 @_quiet
 async def start_job(tool: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Start a long tool call as a job and return at once: {job_id, tool,
+    """Start a tool call as a job and return at once: {job_id, tool,
     status: "running", elapsed_s, error, thread_id, session_id}. Read it
-    with job_status and job_result. Jobs run side by side, so start several
-    (e.g. one invoke_arena per review angle) and collect them, instead of
-    waiting minutes on each call in turn. A job runs the tool exactly as
+    with job_status and job_result. Not the usual way to make a long call:
+    call the tool directly, and a client that supports background tasks (or
+    the platform in front of this server) runs it in the background. Use a
+    job only when the client can't, and you need to do something else while
+    the call runs. A job runs the tool exactly as
     calling it would, with the same arguments and result. It runs in this
     server process, and its status and result are kept with the data, so a
     later session can still read them; if this server ends first, a running
@@ -1564,7 +1610,8 @@ async def job_status(job_id: str, wait_seconds: float = 0) -> Dict[str, Any]:
     """A job's status: {job_id, tool, status: running | done | failed |
     cancelled | lost (the server running it ended first), elapsed_s, error,
     thread_id, session_id}. Never the result
-    itself: job_result returns that once the status is done.
+    itself: job_result returns that once the status is done. Only for a job
+    started with start_job; a tool called directly needs no polling.
 
     Args:
         job_id: From start_job.
@@ -1583,7 +1630,7 @@ async def job_result(job_id: str) -> Dict[str, Any]:
     result}, where result is what the tool returns (e.g. invoke_arena's
     {thread_id, answers, synthesis, warnings, …}). Raises while the job
     still runs (job_status says when it is done), and when it failed or was
-    cancelled, with why.
+    cancelled, with why. Only for a job started with start_job.
 
     Args:
         job_id: From start_job.
