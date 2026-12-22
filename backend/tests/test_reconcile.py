@@ -157,7 +157,7 @@ async def test_google_counts_requests_and_waits_for_the_export_table():
 
 @pytest.mark.asyncio
 async def test_google_costs_come_from_the_export_net_of_credits():
-    rows = [("2026-12-05", "Gemini 4 Neon Output Tokens", "0.30", "20000", "count")]
+    rows = [("2026-12-05", "Gemini 4 Neon Output Tokens", "0.30", "20000", "count", "USD", "1")]
     async with _client(_google(["gcp_billing_export_v1_0000"], rows, first="2026-12-05")) as http:
         bill = await GoogleBilling("proj", "billing_export", lambda: "token", http).bill(SINCE, UNTIL)
     # Before the export's first day there is no figure, not a zero.
@@ -165,6 +165,28 @@ async def test_google_costs_come_from_the_export_net_of_credits():
     assert bill.days["2026-12-05"]["cost_usd"] == pytest.approx(0.30)
     assert bill.items == [{"item": "Gemini 4 Neon Output Tokens", "cost_usd": 0.30, "quantity": 20000, "unit": "count"}]
     assert "holds cost from 2026-12-05" in bill.notes[-1]
+    assert not any("shown in USD" in n for n in bill.notes)
+
+
+@pytest.mark.asyncio
+async def test_google_costs_in_another_currency_are_converted_at_the_exports_rate():
+    """The export's cost is in the billing account's currency: read as USD, a
+    bill in TWD was 33 times what the calls cost."""
+    rows = [("2026-12-04", "Output", "64.0", "1000", "count", "TWD", "32.0"),
+            ("2026-12-05", "Output", "33.0", "500", "count", "TWD", "33.0")]
+    async with _client(_google(["gcp_billing_export_v1_0000"], rows, first="2026-12-01")) as http:
+        bill = await GoogleBilling("proj", "billing_export", lambda: "token", http).bill(SINCE, UNTIL)
+    assert [bill.days[d]["cost_usd"] for d in ("2026-12-04", "2026-12-05")] == pytest.approx([2.0, 1.0])
+    assert bill.items == [{"item": "Output", "cost_usd": 3.0, "quantity": 1500, "unit": "count"}]
+    assert any("Billed in TWD" in n for n in bill.notes)
+
+
+@pytest.mark.asyncio
+async def test_a_google_cost_without_an_exchange_rate_is_an_error():
+    rows = [("2026-12-05", "Output", "33.0", "500", "count", "TWD", None)]
+    async with _client(_google(["gcp_billing_export_v1_0000"], rows, first="2026-12-01")) as http:
+        with pytest.raises(BillingError, match="no exchange rate for TWD"):
+            await GoogleBilling("proj", "billing_export", lambda: "token", http).bill(SINCE, UNTIL)
 
 
 @pytest.mark.asyncio

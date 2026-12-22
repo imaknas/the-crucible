@@ -16,7 +16,7 @@ import datetime as dt
 import os
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Set, Tuple, Union
 
 import httpx
 
@@ -310,27 +310,37 @@ class GoogleBilling:
                               "Google creates it a few hours after the export is turned on.")
             return
         table = f"`{self.project}.{self.dataset}.{names[0]}`"
-        # Net of credits (the free search allowance comes back as one).
+        # Net of credits (the free search allowance comes back as one), in the
+        # billing account's currency; each row carries its rate from USD.
         sql = f"""
             SELECT FORMAT_DATE('%F', DATE(usage_start_time)) AS day, sku.description AS item,
-                   SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) AS usd,
-                   SUM(usage.amount) AS quantity, ANY_VALUE(usage.unit) AS unit
+                   SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) AS amount,
+                   SUM(usage.amount) AS quantity, ANY_VALUE(usage.unit) AS unit,
+                   currency, currency_conversion_rate AS rate
             FROM {table}
             WHERE project.id = @project AND usage_start_time >= @since AND usage_start_time < @until
               AND (service.description LIKE '%Gemini%' OR service.description LIKE '%Generative Language%')
-            GROUP BY day, item"""
+            GROUP BY day, item, currency, rate"""
         rows = await self._query(sql, {"project": ("STRING", self.project), "since": ("TIMESTAMP", f"{since} 00:00:00"),
                                        "until": ("TIMESTAMP", f"{until} 00:00:00")}, headers)
         first = await self._query(f"SELECT FORMAT_DATE('%F', DATE(MIN(usage_start_time))) FROM {table}", {}, headers)
         totals: Dict[str, List[float]] = defaultdict(lambda: [0.0, 0.0])
         units: Dict[str, str] = {}
-        for day, item, usd, quantity, unit in rows:
+        converted: Set[str] = set()
+        for day, item, amount, quantity, unit, currency, rate in rows:
+            if not float(rate or 0):
+                raise BillingError(f"BigQuery: the billing export gives no exchange rate for {currency} on {day}.")
+            usd = float(amount or 0) / float(rate)
+            if currency != "USD":
+                converted.add(currency)
             if day in bill.days:
-                bill.days[day]["cost_usd"] += float(usd or 0)
-            totals[item][0] += float(usd or 0)
+                bill.days[day]["cost_usd"] += usd
+            totals[item][0] += usd
             totals[item][1] += float(quantity or 0)
             units[item] = unit
         bill.items = _items(totals, units)
+        if converted:
+            bill.notes.append(f"Billed in {', '.join(sorted(converted))}, shown in USD at the rate Google billed each day.")
         start = first[0][0] if first and first[0] else None
         if start and start > since.isoformat():
             for day, values in bill.days.items():
