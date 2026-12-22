@@ -32,7 +32,7 @@ def test_the_registrys_labels_agree_with_the_providers_ranking():
 
 def test_list_models_says_how_each_model_is_ranked_and_which_to_suggest():
     rows = {m["id"]: m for m in arena.list_models()}
-    carbon, opus, sol = rows["gemini-4-carbon"], rows["claude-opus-5-5"], rows["gpt-6-sol"]
+    carbon, opus, sol = rows["gemini-4-carbon"], rows["claude-opus-5-6"], rows["gpt-6-sol"]
     assert (carbon["tier"], carbon["recommended_reviewer"]) == ("top", True)
     assert (opus["tier"], opus["recommended_reviewer"]) == ("high", False)
     assert opus["positioning"]["says"] and opus["positioning"]["source"].startswith("https://")

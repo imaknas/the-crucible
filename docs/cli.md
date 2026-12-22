@@ -17,14 +17,14 @@ uv run crucible catalog-sync --probe effort  # only the reasoning-effort levels 
 **Turns**
 
 ```bash
-uv run crucible arena "Is P = NP?" -m gpt-6.2-sol -m claude-sonnet-5-5 -m gemini-4-neon
+uv run crucible arena "Is P = NP?" -m gpt-6.2-sol -m claude-sonnet-5-6 -m gemini-4-neon
 uv run crucible chat "Follow-up" -m gpt-6.2-sol --thread <thread_id>
 echo "question" | uv run crucible chat -m gpt-6.2-sol              # the prompt can come from stdin
-uv run crucible arena "Rephrased question" -m gpt-6.2-sol -m claude-sonnet-5-5 --thread <thread_id> --from <checkpoint>
-uv run crucible chat --deliberate -m claude-sonnet-5-5 --thread <thread_id>   # critically review the thread so far
+uv run crucible arena "Rephrased question" -m gpt-6.2-sol -m claude-sonnet-5-6 --thread <thread_id> --from <checkpoint>
+uv run crucible chat --deliberate -m claude-sonnet-5-6 --thread <thread_id>   # critically review the thread so far
 uv run crucible arena --join-turn <turn_or_checkpoint> -m grok-4.7 --thread <thread_id>   # add a model to an answered turn
-uv run crucible arena "Review this plan." --attach plan.md -m gpt-6.2-astra -m claude-opus-5-5 \
-  --angle gpt-6.2-astra=security --angle "claude-opus-5-5=the case against it" --no-synthesize   # each model its own angle
+uv run crucible arena "Review this plan." --attach plan.md -m gpt-6.2-astra -m claude-opus-5-6 \
+  --angle gpt-6.2-astra=security --angle "claude-opus-5-6=the case against it" --no-synthesize   # each model its own angle
 uv run crucible synthesize --thread <thread_id>                    # combine the answers to the latest question
 uv run crucible synthesize --thread <thread_id> --mode compare     # a table of where they differ (no winner)
 uv run crucible synthesize --thread <thread_id> --mode issues      # every problem the answers raise, with who raised it (for reviews)
@@ -56,7 +56,7 @@ uv run crucible vote --thread <thread_id> --best B --task coding --reason "Handl
 uv run crucible votes                                              # win rates per model; --task <kind>, --list for the votes
 uv run crucible cases save <turn_or_checkpoint> --thread <thread_id>   # copy a turn whole, so it outlives the thread
 uv run crucible cases list                                         # also: cases show <case_id>, cases delete <case_id>
-uv run crucible replay <case_id> -m gpt-6.2-sol -m claude-sonnet-5-5   # ask today's models again; asks first unless --yes, --diff for full diffs
+uv run crucible replay <case_id> -m gpt-6.2-sol -m claude-sonnet-5-6   # ask today's models again; asks first unless --yes, --diff for full diffs
 ```
 
 A vote is one per turn (voting again replaces it) and names the letter `--show` printed, so it can be given blind. Win rates are pairwise: a best answer wins over each other answer of its turn, a tie is a tie for every pair, and "all bad" is counted apart. A case copies the turn's question, the conversation before it, its documents, settings, answers and vote; `replay` runs it in a new thread and compares each new answer with the same model's old one, or the one voted best.
@@ -64,7 +64,7 @@ A vote is one per turn (voting again replaces it) and names the letter `--show` 
 **Debates**
 
 ```bash
-uv run crucible debate "Topic" -m gpt-6.2-sol -m claude-sonnet-5-5 --rounds 3 --threshold 0.92
+uv run crucible debate "Topic" -m gpt-6.2-sol -m claude-sonnet-5-6 --rounds 3 --threshold 0.92
 uv run crucible debates list                                       # newest first; --thread <id> for one thread
 uv run crucible debates show <session_id>                          # every round of every participant, and the argument map
 uv run crucible debates continue <session_id> --rounds 1 --inject "Consider the cost too"

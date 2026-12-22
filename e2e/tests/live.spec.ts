@@ -959,7 +959,7 @@ test.describe("live flows (scripted models)", () => {
     // Narrow it to one model and reload: the pick is kept. (A family button's
     // name ends with its selected count while it has one.)
     await page.getByRole("button", { name: /^Anthropic \d+ models( \d+)?$/ }).click();
-    await page.getByRole("button", { name: "Claude Sonnet 5.5" }).first().click();
+    await page.getByRole("button", { name: "Claude Sonnet 5.6" }).first().click();
     await page.getByRole("button", { name: /^Google \d+ models( \d+)?$/ }).click();
     await page.getByRole("button", { name: "Gemini 4 Neon" }).first().click();
     await expect(page.getByText(/^[23] models$/i)).toHaveCount(0);

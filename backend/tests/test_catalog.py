@@ -168,6 +168,7 @@ def test_rate_limits_are_inconclusive_and_account_ids_redacted():
     r = _probe(httpx.Response(429, json={"error": {"message": "Rate limit reached in organization org-AbC123xyz789 on tokens"}}))
     assert r.ok is None and "org-AbC123xyz789" not in r.error and "org-…" in r.error
     assert _probe(httpx.Response(503, text="busy")).ok is None
+    assert _probe(httpx.Response(402, json={"error": {"message": "Your prepayment credits are depleted."}})).ok is None
     assert _probe(httpx.Response(400, json={"error": {"message": "bad tool"}})).ok is False
 
 

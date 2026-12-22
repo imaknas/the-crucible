@@ -177,6 +177,14 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "native_search": True,
     },
     # ─── Anthropic ─────────────────────────────────────────────
+    "claude-opus-5-6": {
+        "family": "anthropic",
+        "id": "claude-opus-5-6",
+        "name": "Claude Opus 5.6",
+        "desc": "Flagship",
+        "limit": 700_000,  # 70% of 1M window
+        "native_search": True,
+    },
     "claude-opus-5-5": {
         "family": "anthropic",
         "id": "claude-opus-5-5",
@@ -190,6 +198,14 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "id": "claude-opus-5",
         "name": "Claude Opus 5",
         "desc": "Flagship",
+        "limit": 700_000,  # 70% of 1M window
+        "native_search": True,
+    },
+    "claude-sonnet-5-6": {
+        "family": "anthropic",
+        "id": "claude-sonnet-5-6",
+        "name": "Claude Sonnet 5.6",
+        "desc": "Balanced",
         "limit": 700_000,  # 70% of 1M window
         "native_search": True,
     },
@@ -213,7 +229,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "family": "anthropic",
         "id": "claude-fable-5-2",
         "name": "Claude Fable 5.2",
-        # Above Opus 5.5 by Anthropic's own models page (catalog/data/positioning.json).
+        # Above Opus 5.6 by Anthropic's own models page (catalog/data/positioning.json).
         "desc": "Flagship",
         "limit": 700_000,  # 70% of 1M window
         "native_search": True,
@@ -405,7 +421,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
 # Sonnet 5.5, and Gemini 4 Neon ($3/$15, no dated price change; 4 Argon and
 # Carbon double to $4/$20 on 2026-12-01; Argon is answered by Carbon from 2026-12-15).
 DEFAULT_MODEL = "gpt-6.2-sol"
-DEFAULT_ARENA_MODELS = ["gpt-6.2-sol", "claude-sonnet-5-5", "gemini-4-neon"]
+DEFAULT_ARENA_MODELS = ["gpt-6.2-sol", "claude-sonnet-5-6", "gemini-4-neon"]
 # Who writes a debate's argument map when the session names no one: the first
 # of these with a key whose family wrote none of the answers (referee.default_synthesizer),
 # and who writes an arena synthesis or a checklist when the caller names no one.

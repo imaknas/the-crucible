@@ -2,7 +2,7 @@ import { answeringModels, defaultSynthesizer } from "./referee";
 import type { TreeNode } from "./types";
 
 const GPT = "gpt-6.2-sol";
-const CLAUDE = "claude-sonnet-5-5";
+const CLAUDE = "claude-sonnet-5-6";
 const GEMINI = "gemini-4-neon";
 const GROK = "grok-4.7";
 const REFEREES = [GPT, CLAUDE, GEMINI, GROK];

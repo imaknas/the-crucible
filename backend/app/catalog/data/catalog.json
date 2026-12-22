@@ -433,6 +433,46 @@
   },
   {
    "capabilities": {
+    "async_tools": true,
+    "batch": true,
+    "citations": true,
+    "code_execution": true,
+    "context_management": true,
+    "effort": true,
+    "image_input": true,
+    "pdf_input": true,
+    "provider_compaction": true,
+    "reasoning_effort": [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    "server_tools": true,
+    "structured_outputs": true,
+    "thinking": true
+   },
+   "display_name": "Claude Opus 5.6",
+   "id": "claude-opus-5-6",
+   "input_limit": 1000000,
+   "output_limit": 128000,
+   "provider": "anthropic",
+   "released": "2026-12-21",
+   "shutdown_date": null,
+   "sources": {},
+   "status": "listed",
+   "verification": {
+    "chat_checked": "2026-12-22",
+    "chat_ok": true,
+    "error": null,
+    "served_as": null,
+    "web_search_checked": "2026-12-22",
+    "web_search_ok": true
+   }
+  },
+  {
+   "capabilities": {
     "batch": true,
     "citations": true,
     "code_execution": true,
@@ -580,6 +620,46 @@
     "error": null,
     "served_as": null,
     "web_search_checked": "2026-10-25",
+    "web_search_ok": true
+   }
+  },
+  {
+   "capabilities": {
+    "async_tools": true,
+    "batch": true,
+    "citations": true,
+    "code_execution": true,
+    "context_management": true,
+    "effort": true,
+    "image_input": true,
+    "pdf_input": true,
+    "provider_compaction": true,
+    "reasoning_effort": [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    "server_tools": true,
+    "structured_outputs": true,
+    "thinking": true
+   },
+   "display_name": "Claude Sonnet 5.6",
+   "id": "claude-sonnet-5-6",
+   "input_limit": 1000000,
+   "output_limit": 128000,
+   "provider": "anthropic",
+   "released": "2026-12-21",
+   "shutdown_date": null,
+   "sources": {},
+   "status": "listed",
+   "verification": {
+    "chat_checked": "2026-12-22",
+    "chat_ok": true,
+    "error": null,
+    "served_as": null,
+    "web_search_checked": "2026-12-22",
     "web_search_ok": true
    }
   },
@@ -946,6 +1026,29 @@
   {
    "capabilities": {
     "context_caching": false,
+    "thinking": true
+   },
+   "display_name": "Gemini 4 Helium",
+   "id": "gemini-4-helium",
+   "input_limit": 1048576,
+   "output_limit": 65536,
+   "provider": "google",
+   "released": null,
+   "shutdown_date": null,
+   "sources": {},
+   "status": "listed",
+   "verification": {
+    "chat_checked": null,
+    "chat_ok": null,
+    "error": "HTTP 402: Your prepayment credits are depleted. Please go to AI Studio at https://aistudio.google.com/projects to manage your project and billing. Adding funds can also move you to a higher tier with higher rat",
+    "served_as": null,
+    "web_search_checked": null,
+    "web_search_ok": null
+   }
+  },
+  {
+   "capabilities": {
+    "context_caching": false,
     "reasoning_effort": [
      "low",
      "medium",
@@ -1043,6 +1146,29 @@
     "served_as": "gemini-3.5-flash-lite",
     "web_search_checked": "2026-09-26",
     "web_search_ok": true
+   }
+  },
+  {
+   "capabilities": {
+    "context_caching": false,
+    "thinking": true
+   },
+   "display_name": "Gemini Helium",
+   "id": "gemini-helium",
+   "input_limit": 1048576,
+   "output_limit": 65536,
+   "provider": "google",
+   "released": null,
+   "shutdown_date": null,
+   "sources": {},
+   "status": "listed",
+   "verification": {
+    "chat_checked": null,
+    "chat_ok": null,
+    "error": "HTTP 402: Your prepayment credits are depleted. Please go to AI Studio at https://aistudio.google.com/projects to manage your project and billing. Adding funds can also move you to a higher tier with higher rat",
+    "served_as": null,
+    "web_search_checked": null,
+    "web_search_ok": null
    }
   },
   {
@@ -1686,9 +1812,9 @@
    },
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-12-14",
+    "chat_checked": "2026-12-22",
     "chat_ok": true,
-    "error": "web search: HTTP 429: Rate limit reached for gpt-5.2-pro in organization org-… on tokens per min (TPM): Limit 400000, Used 369945, Requested 30729. Please try again in 102ms. Visit https://platform.openai.com/account/rate-",
+    "error": "web search: HTTP 429: Rate limit reached for gpt-5.2-pro in organization org-… on tokens per min (TPM): Limit 400000, Used 383277, Requested 22023. Please try again in 795ms. Visit https://platform.openai.com/account/rate-",
     "served_as": null,
     "web_search_checked": null,
     "web_search_ok": null
@@ -1804,9 +1930,9 @@
    },
    "status": "listed",
    "verification": {
-    "chat_checked": "2026-12-14",
+    "chat_checked": "2026-12-22",
     "chat_ok": true,
-    "error": "web search: HTTP 429: Rate limit reached for gpt-5.4-pro in organization org-… on tokens per min (TPM): Limit 400000, Used 376704, Requested 35001. Please try again in 1.756s. Visit https://platform.openai.com/account/rate",
+    "error": "web search: HTTP 429: Rate limit reached for gpt-5.4-pro in organization org-… on tokens per min (TPM): Limit 400000, Used 393886, Requested 17833. Please try again in 1.758s. Visit https://platform.openai.com/account/rate",
     "served_as": null,
     "web_search_checked": null,
     "web_search_ok": null
@@ -2764,5 +2890,5 @@
    }
   }
  ],
- "synced": "2026-12-14"
+ "synced": "2026-12-22"
 }

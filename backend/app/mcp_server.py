@@ -290,7 +290,7 @@ async def invoke_arena(
     conversations) and a model with none continues the latest answer.
 
     Angles: to review a plan or an idea from several sides, give each model
-    its own (angles={"gpt-6.2-astra": "security", "claude-opus-5-5": "the
+    its own (angles={"gpt-6.2-astra": "security", "claude-opus-5-6": "the
     case against it"}); the question stays the same for all, and each answer
     says its angle. synthesize_answers(mode="issues") then lists every
     problem raised, with who raised it.

@@ -3,8 +3,8 @@ The Crucible CLI — Multi-Model Reasoning Engine.
 
 Usage:
     crucible chat "prompt" -m gpt-6.2-sol              # --from <checkpoint> branches, --deliberate reviews
-    crucible arena "prompt" -m gpt-6.2-sol -m claude-sonnet-5-5
-    crucible debate "topic" -m gpt-6.2-sol -m claude-sonnet-5-5 --rounds 3
+    crucible arena "prompt" -m gpt-6.2-sol -m claude-sonnet-5-6
+    crucible debate "topic" -m gpt-6.2-sol -m claude-sonnet-5-6 --rounds 3
     crucible debates list                          # show / continue / redirect / delete a debate
     crucible synthesize --thread <id>              # or --answers <checkpoint>…, or --debate <session_id>
     crucible threads | tree -t <id> | messages -t <id> | search -t <id> "text"

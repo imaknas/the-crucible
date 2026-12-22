@@ -5,7 +5,7 @@ for the web UI's "Synthesize answers"."""
 
 from app.services.referee import default_synthesizer
 
-GPT, CLAUDE, GEMINI, GROK = "gpt-6.2-sol", "claude-sonnet-5-5", "gemini-4-neon", "grok-4.7"
+GPT, CLAUDE, GEMINI, GROK = "gpt-6.2-sol", "claude-sonnet-5-6", "gemini-4-neon", "grok-4.7"
 KEYS = {"OPENAI_API_KEY": "k", "ANTHROPIC_API_KEY": "k", "GOOGLE_API_KEY": "k", "XAI_API_KEY": "k"}
 
 

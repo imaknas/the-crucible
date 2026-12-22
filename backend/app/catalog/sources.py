@@ -148,8 +148,9 @@ def _probe(response: httpx.Response) -> ProbeResult:
     except ValueError:
         message = response.text
     error = f"HTTP {response.status_code}: {_redact(str(message))[:200]}"
-    # Rate limits and server errors say nothing about the model: inconclusive.
-    if response.status_code == 429 or response.status_code >= 500:
+    # Rate limits, an account out of credit (Google answers 402) and server
+    # errors say nothing about the model: inconclusive.
+    if response.status_code in (402, 429) or response.status_code >= 500:
         return ProbeResult(None, error)
     return ProbeResult(False, error)
 
