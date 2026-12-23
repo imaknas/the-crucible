@@ -25,7 +25,7 @@ from app.registry import MODEL_REGISTRY, display_name
 from app.core import database as db
 from app.services.convergence import build_convergence_check
 from app.services.context import DEFAULT_CONTEXT, ContextSettings
-from app.services.documents import DOCUMENT_THREAD_CONFIG_KEY, attach_documents
+from app.services.documents import DOCUMENT_THREAD_CONFIG_KEY, check_documents, turn_documents
 from app.services.peers import (
     DEFAULT_PEER_LABELS,
     PEER_PRESENTATIONS,
@@ -289,9 +289,13 @@ async def run_debate(
         done = await debate_rounds(graph_app, session)
         start = _rounds_run(done)
         policy = session["termination_policy"]
+        from app.services.chat import check_message
+
         try:
             rounds = _rounds_allowed(start, policy.get("max_rounds", DEFAULT_ROUNDS))
             toggles, context = _run_settings(session, toggles, context)
+            check_message(prompt)
+            check_documents(documents)
             if parent_checkpoint_id and start:
                 raise DebateRefused("A debate that has rounds can't start again from a checkpoint; redirect it instead.")
             parent_thread_id = session["parent_thread_id"]
@@ -300,7 +304,11 @@ async def run_debate(
                 if parent is None or parent.created_at is None:
                     # Seeding from it would quietly start the debate from nothing.
                     raise DebateRefused(f"Checkpoint {parent_checkpoint_id} not found on thread {parent_thread_id}.")
-        except DebateRefused as e:
+            if not documents and document_names is not None:
+                # Files already kept for the parent thread (uploaded, or attached before).
+                document_names = await turn_documents(
+                    context.apply(thread_config(parent_thread_id)), None, document_names)
+        except ValueError as e:
             yield _error(session_id, str(e))
             return
 
@@ -332,11 +340,8 @@ async def run_debate(
         # turns name the files and read them from there. A redirect without
         # documents keeps the debate's.
         if documents:
-            document_names = await attach_documents(context.apply(thread_config(parent_thread_id)), documents)
-        elif document_names is not None:
-            # Files already kept for the parent thread (uploaded, or attached before).
-            document_names = list(document_names)
-        else:
+            document_names = await turn_documents(context.apply(thread_config(parent_thread_id)), documents, None)
+        elif document_names is None:
             document_names = await _debate_documents(graph_app, session)
 
         async for event in _run_rounds(
@@ -376,6 +381,8 @@ async def continue_debate(
             return
         session = claim.session
         done = await debate_rounds(graph_app, session)
+        from app.services.chat import check_message
+
         try:
             if not done:
                 raise DebateRefused("This debate has no rounds yet; start it first.")
@@ -384,7 +391,9 @@ async def continue_debate(
             start = _rounds_run(done)
             allowed = _rounds_allowed(start, rounds)
             toggles, context = _run_settings(session, toggles, context)
-        except DebateRefused as e:
+            for message in inject:
+                check_message(message)
+        except ValueError as e:
             yield _error(session_id, str(e))
             return
         claim.ran()

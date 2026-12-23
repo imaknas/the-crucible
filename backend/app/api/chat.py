@@ -24,10 +24,11 @@ from app.services.arena import (
     synthesis_request,
     turn_start,
 )
-from app.services.chat import name_new_thread, stream_turn
+from app.services.chat import check_message, name_new_thread, stream_turn
 from app.services.context import ContextSettings
+from app.services.documents import check_documents, turn_documents
 from app.services.live import ChatRunState, ChatTurn, LiveRun, RunRegistry
-from app.services.runs import SYNTHESIS_TURN, new_turn_id
+from app.services.runs import SYNTHESIS_TURN, new_turn_id, thread_config
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +84,10 @@ async def chat(request: ChatRequest, graph_app=Depends(get_graph_app)):
                                      request.debate_session_id)
             turn_id, message, is_deliberation = new_turn_id(), request.message, request.is_deliberation
             document_names = request.document_names
+            check_message(message)
+        check_documents(request.documents)
+        if document_names is not None:
+            await turn_documents(context.apply(thread_config(request.thread_id)), None, document_names)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     end = None
@@ -246,6 +251,13 @@ class ChatConnection:
             self.outbox.deliver({"type": "error", "message": problem, **where})
             return
         kind = frame.get("type")
+        try:
+            if kind != SYNTHESIS_TURN:
+                check_message(frame.get("message"))
+            check_documents(frame.get("documents"))
+        except ValueError as e:
+            self.outbox.deliver({"type": "error", "message": str(e), **where})
+            return
         turn.models.append(model)
         state = ChatRunState(
             turn, model, where,

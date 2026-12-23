@@ -20,12 +20,13 @@ from app.core import database as db
 from app.core.storage import current_storage
 from app.llm import has_credentials
 from app.llm.providers import unstreamed
-from app.services.chat import node_checkpoint, stream_turn, thread_state_map
+from app.services.chat import check_message, node_checkpoint, stream_turn, thread_state_map
 from app.services.graph import workflow
 from app.llm.effort import timeout_factor
 from app.services.message_format import reply_angle, reply_effort
 from app.services.metrics import call_entry, message_metrics, snapshot_day, usage_summary, utc_day
 from app.services.context import DEFAULT_CONTEXT, ContextSettings
+from app.services.documents import check_documents
 from app.services.referee import default_synthesizer
 from app.services.synthesis import (
     build_synthesis_prompt,
@@ -713,6 +714,9 @@ async def run_arena(
             raise ValueError("Adding a model to a turn takes no debate, Deliberation or synthesis.")
         if not models:
             raise ValueError("Name the model(s) to add to the turn.")
+    else:
+        check_message(prompt)
+    check_documents(documents)
     requested = list(models or [])
     models = resolve_panel(models, author)
     if synthesizer:

@@ -315,7 +315,7 @@ async def invoke_arena(
         deliberation: Each model critically reviews the conversation so far instead of answering a new question; needs a thread with history; no synthesis.
         synthesize: Add a synthesis of the answers (needs two that succeeded).
         synthesizer: Model that writes the synthesis. Default: a model from a provider that didn't answer, when one has a key (else the first model, with a warning).
-        attachments: Local file paths (.pdf .txt .md .csv, 10 MB each) in this turn's context.
+        attachments: Local file paths (.pdf .txt .md .csv, 10 MB each) in this turn's context, at most 400,000 characters of text together; more is refused, not cut.
         use_rag: Search the files uploaded to this thread (upload_document).
         use_web_search: Let models that support it (list_models native_search) search the web.
         system_prompt: Instructions sent to every model (and the synthesizer) before the conversation. Default: none.
@@ -714,7 +714,7 @@ async def run_debate(
         thread_id: An existing thread the debate belongs to; omit for a new one.
         parent_checkpoint_id: A checkpoint of thread_id the debate starts from: the models see that conversation first.
         peer_labels: "anonymous" (Participant A/B…) or "named" (model ids; models then defer to names, which costs independence).
-        attachments: Local files in every round's context.
+        attachments: Local files in every round's context, at most 400,000 characters of text together; more is refused, not cut.
         use_rag: Search the thread's uploaded files every round.
         use_web_search: Web search for models that support it.
         system_prompt: Sent to every participant (and the synthesizer); continuing and redirecting reuse it.
@@ -866,7 +866,7 @@ async def redirect_debate(
         session_id: The debate.
         prompt: The new question.
         rounds: Rounds on it. Default: the debate's max_rounds (a session runs at most 10 in all).
-        attachments: Local files for these rounds. Default: the debate's.
+        attachments: Local files for these rounds, at most 400,000 characters of text together; more is refused, not cut. Default: the debate's.
         use_rag: Default: as the debate started.
         use_web_search: Default: as the debate started.
         system_prompt: Default: the debate's.

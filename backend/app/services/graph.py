@@ -192,6 +192,7 @@ def next_turn_context(messages: list, model_id: str, policy=None) -> dict:
 def sanitize_messages(
     messages: List[BaseMessage], prune_history: bool = True, retention=None, recall=None,
     request_notes: Optional[List[str]] = None, trace: Optional[dict] = None,
+    notices: Optional[List[str]] = None,
 ) -> List[BaseMessage]:
     """
     Final Ironclad Sanitizer:
@@ -204,15 +205,19 @@ def sanitize_messages(
     ``trace``, when given, is filled with what the call will see: whether it
     jumped to a summary, how many earlier messages stayed verbatim, and the
     excerpts recall brought back (drafting_node stores it on the reply).
+    ``notices``, when given, collects what was left out for length, for the
+    turn's notices: nothing is cut without saying so.
     """
     from app.utils.helpers import extract_text
     from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 
     # --- Step 1: Flatten & Clean to String Content ---
     processed: List[dict] = []  # Use simple dicts for intermediate state
-    INDIVIDUAL_CAP = (
-        100_000  # Tightened from 500k to prevent Opus 429s (approx 25k tokens)
-    )
+    # The most one call sends. A message has no lower cap of its own: at
+    # 100,000 characters one cut the system message, which holds every
+    # attached document, and long synthesis prompts. What people send is
+    # limited where it comes in (chat.check_message, documents.check_documents).
+    TOTAL_LIMIT = 1_200_000
 
     for m in messages:
         raw_text = extract_text(m.content)
@@ -226,11 +231,10 @@ def sanitize_messages(
             else:
                 continue  # Skip empty user/ai messages
 
-        if len(clean_text) > INDIVIDUAL_CAP:
-            clean_text = (
-                clean_text[:INDIVIDUAL_CAP]
-                + "\n[TRUNCATED — content exceeded individual message limit]"
-            )
+        if len(clean_text) > TOTAL_LIMIT:
+            if notices is not None:
+                notices.append(f"A message of {len(clean_text):,} characters was cut to the first {TOTAL_LIMIT:,}.")
+            clean_text = clean_text[:TOTAL_LIMIT] + "\n[TRUNCATED — content exceeded individual message limit]"
 
         # Robust model ID recovery
         model_id = getattr(m, "name", None)
@@ -349,7 +353,6 @@ def sanitize_messages(
             last_role = p["role"]
 
     # --- Step 3: Enforce Total Capacity (1.2M Chars) ---
-    TOTAL_LIMIT = 1_200_000
     current_len = sum(len(str(m["content"])) for m in merged if m["role"] == "system")
 
     allowed_content = []
@@ -373,6 +376,9 @@ def sanitize_messages(
         allowed_content.append(last_human)
 
     # Reassemble: Systems? + Allowed Messages (restored to chronological order)
+    if notices is not None and (dropped := len(content_history) - len(allowed_content)):
+        notices.append(f"The conversation is over {TOTAL_LIMIT:,} characters: the model didn't see its "
+                       f"{dropped} oldest message{'s' if dropped > 1 else ''}.")
     final_list = systems + list(reversed(allowed_content))
 
     # --- Step 4: Convert to Fresh LangChain Objects ---
@@ -678,9 +684,10 @@ def drafting_node(state: CrucibleState, config: RunnableConfig):
     )
 
     trace: dict = {"pruned": False, "recalled": []}
+    cut: List[str] = []
     sanitized_messages = sanitize_messages(
         messages, prune_history=do_prune, retention=retention_from(config), recall=recall_from(config),
-        request_notes=[time_note] + ([search_note] if search_note else []), trace=trace,
+        request_notes=[time_note] + ([search_note] if search_note else []), trace=trace, notices=cut,
     )
     effective_tokens = count_tokens(sanitized_messages)
 
@@ -735,7 +742,9 @@ def drafting_node(state: CrucibleState, config: RunnableConfig):
     # Reset deliberation flag after use
     update = {"messages": [response], "is_deliberation": False}
     if effort_choice and not effort_level:
-        update["notices"] = [*(state.get("notices") or []), effort_notice(active_peer, effort_choice, effort_levels)]
+        cut.append(effort_notice(active_peer, effort_choice, effort_levels))
+    if cut:
+        update["notices"] = [*(state.get("notices") or []), *cut]
     return update
 
 

@@ -122,5 +122,7 @@ def read_documents(paths) -> dict:
     documents = {}
     for path in paths or ():
         doc = read_document(path)
+        if doc.filename in documents:
+            raise ValueError(f"Two attachments are named {doc.filename}; rename one, or only one would be read.")
         documents[doc.filename] = doc.text
     return documents

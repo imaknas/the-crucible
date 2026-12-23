@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator, Dict, Mapping, Optional, Sequence
 from langchain_core.messages import HumanMessage
 
 from app.services.context import DEFAULT_CONTEXT, ContextSettings
-from app.services.documents import attach_documents
+from app.services.documents import turn_documents
 from app.services.message_format import reply_angle, reply_effort
 from app.services.metrics import message_metrics, metered, snapshot_day
 from app.services.recall import INTERNAL_TAG
@@ -47,6 +47,15 @@ STALL_SECONDS = 300.0
 TITLE_CHARS = 40
 
 
+def check_message(message: Optional[str]) -> None:
+    """Raises ValueError when a person's message is too long. It is refused,
+    not cut. Prompts the app writes (a synthesis of long answers, a debate's
+    cross-examination) have no such limit."""
+    if len(message or "") > MAX_PROMPT_CHARS:
+        raise ValueError(f"The message is {len(message):,} characters; the limit is {MAX_PROMPT_CHARS:,}. "
+                         "Attach long text as a file instead.")
+
+
 def build_turn_input(
     state_values: Mapping[str, Any],
     *,
@@ -72,8 +81,6 @@ def build_turn_input(
     empty content.
     """
     text = clean_string(message or "")
-    if len(text) > MAX_PROMPT_CHARS:
-        text = text[:MAX_PROMPT_CHARS] + "\n\n[... truncated ...]"
 
     if text.strip():
         prompt = text
@@ -236,7 +243,7 @@ async def stream_turn(
     tag_turn(config, turn_id)
     if joins_turn:
         tag_joined(config)
-    names = list(document_names) if document_names is not None else await attach_documents(config, documents)
+    names = await turn_documents(config, documents, document_names)
     state = await graph_app.aget_state(config)
 
     current = state.values.get("messages", [])
