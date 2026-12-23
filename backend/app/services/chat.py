@@ -41,9 +41,12 @@ MAX_PROMPT_CHARS = 100_000
 # 2026-12-02: a synthesis streamed about 1 MB, then nothing for good), and
 # the client's own limit (llm/providers.CallTimeout) has to allow the long
 # silence before a reasoning model's first word, so it would wait half an
-# hour. Once a reply's text streams, it comes seconds apart: Grok's
-# slowest on record took 801 s to its first word and 29 s for the rest.
-STALL_SECONDS = 300.0
+# hour. A pause after the first word is not a stall by itself: with web
+# search, Grok 4.7 writes a few words within seconds, then searches and
+# reasons in silence before the answer (whole replies took 10 to 27 minutes).
+# At 300 s this cut one whose bill shows it went on to finish
+# (2026-12-22: 93,438 reasoning and 2,281 answer tokens, paid and lost).
+STALL_SECONDS = 900.0
 TITLE_CHARS = 40
 
 
@@ -327,8 +330,7 @@ class _StallWatch:
     Before the first word there is no limit here: a reasoning model may
     think for many minutes first, and how far apart the pieces of its
     reasoning come (Anthropic's thinking, Gemini's thought signatures) was
-    never measured; the 300 s rests on what follows the first word. None
-    after the reply is drafted."""
+    never measured. None after the reply is drafted."""
 
     def __init__(self, model: str, seconds: float):
         self.model, self.seconds = model, seconds

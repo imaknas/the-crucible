@@ -81,11 +81,12 @@ async def test_without_a_place_to_finish_a_timed_out_model_is_stopped():
 
 
 @pytest.mark.asyncio
-async def test_a_job_gives_the_models_longer_than_a_waiting_call(monkeypatch):
+async def test_a_call_in_the_background_gives_the_models_longer_than_a_waiting_one(monkeypatch):
     from app.mcp_server import mcp
+    from app.services.caller import set_caller
 
     monkeypatch.setattr(arena, "ARENA_TIMEOUT_SECONDS", TIMEOUT)
-    monkeypatch.setattr(arena, "JOB_ARENA_TIMEOUT_SECONDS", SLOW_S * 5)
+    monkeypatch.setattr(arena, "BACKGROUND_ARENA_TIMEOUT_SECONDS", SLOW_S * 5)
     args = {"prompt": "Q?", "models": [FAST, SLOW], "synthesize": False}
     async with Client(mcp) as client:
         waited = (await client.call_tool("invoke_arena", args)).data
@@ -94,6 +95,19 @@ async def test_a_job_gives_the_models_longer_than_a_waiting_call(monkeypatch):
         result = (await client.call_tool("job_result", {"job_id": job["job_id"]})).data["result"]
     assert "timed out" in next(a for a in waited["answers"] if a["model"] == SLOW)["error"]
     assert all(a["error"] is None for a in result["answers"])
+
+    # Called directly through the platform, which keeps a long call going in
+    # the background: as long as a job, not cut at the waiting client's limit.
+    set_caller("a-project", "platform")
+    async with Client(mcp) as client:
+        direct = (await client.call_tool("invoke_arena", args)).data
+    assert all(a["error"] is None for a in direct["answers"])
+
+
+def test_the_limits_fit_the_slowest_models():
+    # Grok 4.7's slowest review took 1,694 s (2026-12-22).
+    assert arena.BACKGROUND_ARENA_TIMEOUT_SECONDS > 1_694 * 1.5
+    assert arena.LATE_LIMIT_SECONDS > arena.BACKGROUND_ARENA_TIMEOUT_SECONDS
 
 
 def test_the_cli_waits_for_a_late_model_and_keeps_its_answer(monkeypatch):

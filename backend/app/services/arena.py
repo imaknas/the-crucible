@@ -48,12 +48,17 @@ from app.services.runs import (
 )
 from app.utils.helpers import extract_text
 
-# Overall budget for one arena turn; models still running after it are
-# cancelled and reported as timed out.
+# Overall budget for one arena turn someone waits on (longer at high effort:
+# effort.timeout_factor); models still running after it are cancelled, or
+# kept to finish (LateAnswers), and reported as timed out.
 ARENA_TIMEOUT_SECONDS = 300
-# The same turn run as an MCP job (services/jobs.py): nobody waits on the
-# call, so its models get three times as long.
-JOB_ARENA_TIMEOUT_SECONDS = 3 * ARENA_TIMEOUT_SECONDS
+# The same turn when nobody waits on the call: an MCP job or task, a call the
+# platform keeps in the background, a case's replay. At any effort: Grok 4.7
+# takes 8 to 12 minutes at the median and up to 27, Gemini 4 Carbon 10
+# (2026-12, 50 reviews), so 15 minutes reported answers as timed out that
+# arrived soon after, and callers asked again. A call that hangs ends sooner
+# by its own limits (chat.STALL_SECONDS, providers.CallTimeout).
+BACKGROUND_ARENA_TIMEOUT_SECONDS = 45 * 60
 
 
 log = logging.getLogger(__name__)
@@ -61,7 +66,7 @@ log = logging.getLogger(__name__)
 # How long a kept call may run, counted from the start of its turn: a call
 # that hangs (a provider connection that never answers or closes) would
 # otherwise be held for good, and a draining server waits for it.
-LATE_LIMIT_SECONDS = 30 * 60
+LATE_LIMIT_SECONDS = 60 * 60
 
 
 class LateAnswers:
@@ -766,7 +771,8 @@ async def run_arena(
     answers: Dict[str, Dict[str, Any]] = {}
     loop = asyncio.get_running_loop()
     started = loop.time()
-    timeout = (ARENA_TIMEOUT_SECONDS if timeout is None else timeout) * timeout_factor(context.reasoning_effort)
+    if timeout is None:
+        timeout = ARENA_TIMEOUT_SECONDS * timeout_factor(context.reasoning_effort)
     deadline = loop.time() + timeout
     timed_out = False
     try:

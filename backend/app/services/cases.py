@@ -306,7 +306,7 @@ def replay_plan(case_id: str, models: Optional[Sequence[str]] = None) -> Dict[st
 
 async def replay_case(graph_app, case_id: str, models: Optional[Sequence[str]] = None, *,
                       indexer: Optional[Indexer] = None, store: Optional[ThreadDocumentStore] = None,
-                      timeout: float = arena.ARENA_TIMEOUT_SECONDS) -> Dict[str, Any]:
+                      timeout: float = arena.BACKGROUND_ARENA_TIMEOUT_SECONDS) -> Dict[str, Any]:
     """Ask ``models`` (default: the case's own) the case's question in a new
     thread seeded with its history, with its documents and settings, and
     store the result. Returns replay_view plus {title, question}. The source

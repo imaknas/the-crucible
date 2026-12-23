@@ -42,6 +42,7 @@ from app.mcp_tasks import JobTasks
 from app.registry import display_name, family_of
 from app.services import arena as arena_svc
 from app.services.drain import METHOD as DRAIN_METHOD, Drain
+from app.services.caller import current_caller_source
 from app.services.jobs import Jobs, in_job
 from app.services.referee import default_synthesizer
 from app.services import debate as debate_svc
@@ -225,6 +226,15 @@ def list_models(include_legacy: bool = False) -> Dict[str, Any]:
 # ─── Turns ───────────────────────────────────────────────────────
 
 
+def _arena_timeout() -> Optional[float]:
+    """An arena turn's time limit: the long one when nobody waits on the call
+    (a job or an MCP task here, or a platform in front of this server that
+    keeps a long call going in the background), else the default."""
+    if in_job() or current_caller_source() == "platform":
+        return arena_svc.BACKGROUND_ARENA_TIMEOUT_SECONDS
+    return None
+
+
 @mcp.tool()
 @_quiet
 async def invoke_arena(
@@ -266,11 +276,12 @@ async def invoke_arena(
     (a history summary, document grading, recall): {calls, kinds,
     input_tokens, output_tokens, reasoning_tokens, cached_input_tokens,
     cost_usd, unpriced}, or null.
-    A model still answering at the time limit (5 minutes, 15 at high or
-    max effort, three times that when run as a job) is reported as
-    timed out; it keeps running, and its reply is added to the turn (with
-    its cost) when it arrives: read it with get_thread_messages. One still
-    answering 30 minutes after the turn started is stopped.
+    Some models take 10 to 30 minutes on a long review. Each has 45
+    minutes when the call runs in the background; when a client waits on it,
+    5 (15 at high or max effort). A model past that is reported as timed out
+    but keeps running, and its reply is added to the turn (with its cost)
+    when it arrives, up to an hour after the turn started: read it with
+    get_thread_messages before asking again, which would be billed twice.
     `notices` say what degraded a turn without failing it (a summary that
     couldn't be written, document search that failed). Raises if every
     model failed; a new thread whose first turn failed entirely is removed,
@@ -361,8 +372,7 @@ async def invoke_arena(
                 context=context, parent_checkpoint_id=parent_checkpoint_id, after_debate=after_debate_session_id,
                 documents=documents, is_deliberation=deliberation, join_turn=join_turn, angles=angles,
                 author=author, late=LATE,
-                # Run as a job nobody waits on the call: the models get longer.
-                timeout=arena_svc.JOB_ARENA_TIMEOUT_SECONDS if in_job() else arena_svc.ARENA_TIMEOUT_SECONDS,
+                timeout=_arena_timeout(),
             ):
                 if event["type"] == "start":
                     result["new_thread"], result["turn_id"] = event["new_thread"], event["turn_id"]

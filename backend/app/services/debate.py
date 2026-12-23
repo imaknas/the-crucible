@@ -51,8 +51,10 @@ log = logging.getLogger(__name__)
 
 # Per-model budget for one round's graph run (summarise → draft and the
 # pass-through nodes after it). A reply whose draft already finished is kept
-# even if the later nodes run past it.
-MODEL_TIMEOUT_SECONDS = 120
+# even if the later nodes run past it. Longer at high effort (model_timeout).
+# At 120 s today's reasoning models missed rounds: at default effort GPT-6.3
+# Astra takes 137 s at the median and Grok 4.7 12 minutes (2026-12).
+MODEL_TIMEOUT_SECONDS = 900
 
 
 def model_timeout(context: ContextSettings) -> int:
