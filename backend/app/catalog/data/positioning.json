@@ -20,6 +20,7 @@
 
     "gemini-4-carbon": {"source": "google", "tier": "top", "says": "Our strongest reasoning model for complex software engineering, multimodal knowledge work, science, and cybersecurity defense."},
     "gemini-4-neon": {"source": "google", "tier": "mid", "says": "Frontier-level intelligence with fast task completion across complex software engineering, knowledge work, and science workflows."},
+    "gemini-helium": {"source": "google", "tier": "fast", "says": "Best-in-class intelligence with speed and efficiency for high-volume workloads, parallel subagents, and complex everyday tasks."},
     "gemini-3.5-flash-lite": {"source": "google", "tier": "fast", "says": "Our fastest, most cost-effective 3.5 model for high-throughput execution."},
 
     "grok-4.7": {"source": "xai", "tier": "top", "says": "It is the most capable model we've built."}

@@ -69,6 +69,8 @@ def guarded(call) -> ProbeResult:
 # doesn't say (OpenAI, Google): one minimal call per level. "none" is left
 # out: nothing in the app asks a model not to reason.
 OPENAI_EFFORT_LEVELS = ("minimal", "low", "medium", "high", "xhigh")
+# Gemini 4 Neon and Helium also take "xhigh" (2026-12-23), but
+# langchain-google-genai refuses it before sending, so it isn't offered.
 GOOGLE_THINKING_LEVELS = ("minimal", "low", "medium", "high")
 
 

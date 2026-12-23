@@ -42,6 +42,7 @@
   "gemini-4-carbon": {"source": "google", "input": 2.00, "cached_input": 0.10, "output": 10.00, "until": "2026-11-30",
                       "after": {"input": 4.00, "cached_input": 0.20, "output": 20.00}},
   "gemini-4-neon": {"source": "google", "input": 3.00, "cached_input": 0.15, "output": 15.00},
+  "gemini-helium": {"source": "google", "input": 1.50, "cached_input": 0.075, "output": 7.50},
   "gemini-4-hydrogen": {"source": "google", "input": 1.50, "cached_input": 0.075, "output": 7.50},
   "gemini-4-argon": {"source": "google", "input": 2.00, "cached_input": 0.10, "output": 10.00, "until": "2026-11-30",
                      "after": {"input": 4.00, "cached_input": 0.20, "output": 20.00}},
