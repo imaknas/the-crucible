@@ -13,6 +13,7 @@ import asyncio
 import functools
 import socket
 import urllib.request
+import weakref
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping, Optional, Protocol
 
@@ -220,8 +221,9 @@ class KeepAlive:
     silence is not affected: its provider's server answers the probes.
 
     langchain-openai gives up after 30 s without an answer, which loses a
-    paid reply to a short network outage; langchain-xai sets no probes, so a
-    dead connection was noticed only by chat.STALL_SECONDS. Anthropic's SDK
+    paid reply to a short network outage; langchain-xai and Google's client
+    set no probes, so a dead connection was noticed only by
+    chat.STALL_SECONDS or the call's own limit. Anthropic's SDK
     sets its own (five minutes of probes). A reply from OpenAI or xAI whose
     connection was given up is then fetched (llm/recovery.py); any other is
     reported as "Request timed out."."""
@@ -376,14 +378,56 @@ def _chat_google():
     return SamplingFreeChatGoogle
 
 
+@functools.lru_cache(maxsize=1)
+def _probing_transport():
+    import httpx  # what google-genai runs on
+
+    class ProbingTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
+        """Connections with socket options, for both of google-genai's
+        clients: ChatGoogleGenerativeAI gives them the same arguments, and
+        httpx has one transport for each kind. Async connections belong to
+        the event loop that opened them, so each loop has its own, as
+        google-genai's own client does."""
+
+        def __init__(self, options: list[tuple[int, int, int]]):
+            self.options = options
+            self.sync = httpx.HTTPTransport(socket_options=options)
+            self._by_loop: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+        @property
+        def asynchronous(self):
+            """The running event loop's transport."""
+            loop = asyncio.get_running_loop()
+            if loop not in self._by_loop:
+                self._by_loop[loop] = httpx.AsyncHTTPTransport(socket_options=self.options)
+            return self._by_loop[loop]
+
+        def handle_request(self, request):
+            return self.sync.handle_request(request)
+
+        async def handle_async_request(self, request):
+            return await self.asynchronous.handle_async_request(request)
+
+        def close(self):
+            self.sync.close()
+
+        async def aclose(self):
+            await self.asynchronous.aclose()
+
+    return ProbingTransport
+
+
 class GoogleProvider:
-    def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT):
+    def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE):
         self.timeout = timeout
+        self.keep_alive = keep_alive
 
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
         # A deadline for the whole call (google-genai also sends it to the
         # server as X-Server-Timeout).
-        return _chat_google()(model=model_id, timeout=self.timeout.read, **_key("google_api_key", api_key),
+        probes = {} if _behind_proxy() else {
+            "client_args": {"transport": _probing_transport()(self.keep_alive.socket_options())}}
+        return _chat_google()(model=model_id, timeout=self.timeout.read, **probes, **_key("google_api_key", api_key),
                               **_effort(effort))
 
     def with_web_search(self, llm: Any) -> Runnable:

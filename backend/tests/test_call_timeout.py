@@ -169,3 +169,63 @@ def test_behind_a_proxy_the_sdks_own_client_is_kept(family, monkeypatch):
     # A client given socket options would go around the proxy.
     monkeypatch.setattr("urllib.request.getproxies", lambda: {"https": "http://proxy.test:3128"})
     assert not _socket_options(PROBED[family](KeepAlive()).root_client)
+
+
+def _google_clients(monkeypatch, proxies):
+    monkeypatch.setattr("urllib.request.getproxies", lambda: proxies)
+    api = GoogleProvider(keep_alive=KeepAlive()).create("gemini-3.8-flash", "test-key").client._api_client
+    return api._httpx_client, api._async_httpx_client
+
+
+def test_geminis_connections_are_probed_too(monkeypatch):
+    # It had no probes: a connection that died before the first word was
+    # noticed after half an hour.
+    sync, asynchronous = _google_clients(monkeypatch, {})
+    options = KeepAlive().socket_options()
+    assert sync._transport.sync._pool._socket_options == options
+
+    async def of_this_loop():
+        transport = asynchronous._transport.asynchronous
+        assert transport is asynchronous._transport.asynchronous
+        return transport
+
+    # An async connection can't be used from another event loop.
+    first, second = asyncio.run(of_this_loop()), asyncio.run(of_this_loop())
+    assert first is not second
+    assert first._pool._socket_options == second._pool._socket_options == options
+
+
+def test_gemini_behind_a_proxy_keeps_the_sdks_own_client(monkeypatch):
+    for client in _google_clients(monkeypatch, {"https": "http://proxy.test:3128"}):
+        assert not hasattr(client._transport, "sync")
+
+
+@pytest.mark.asyncio
+async def test_gemini_replies_stream_through_the_probed_connections(monkeypatch):
+    monkeypatch.setattr("urllib.request.getproxies", dict)
+    llm = GoogleProvider(SHORT).create("gemini-3.8-flash", "test-key")
+    seen = []
+    transport = llm.client_args["transport"]
+    transport.sync = _Canned(seen, "sync")
+    transport._by_loop[asyncio.get_running_loop()] = _Canned(seen, "asynchronous")
+    assert "".join(c.text for c in llm.stream([HumanMessage(content="Q?")])) == "Hi"
+    assert "".join([c.text async for c in llm.astream([HumanMessage(content="Q?")])]) == "Hi"
+    assert seen == ["sync", "asynchronous"]
+
+
+class _Canned:
+    """Answers a Gemini request without a network."""
+
+    def __init__(self, seen, name):
+        self.seen, self.name = seen, name
+
+    def handle_request(self, _request):
+        import httpx
+
+        self.seen.append(self.name)
+        body = {"candidates": [{"content": {"role": "model", "parts": [{"text": "Hi"}]}, "finishReason": "STOP"}]}
+        return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                              content=f"data: {json.dumps(body)}\n\n".encode())
+
+    async def handle_async_request(self, request):
+        return self.handle_request(request)
