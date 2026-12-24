@@ -73,7 +73,8 @@ def test_the_factory_builds_grok_with_the_key_it_checked():
     assert llm.xai_api_key.get_secret_value() == "xai-k"
     assert str(llm.root_client.base_url).startswith("https://api.x.ai/v1")
     assert llm.stream_usage is True  # usage_metadata on the last streamed chunk
-    assert llm._use_responses_api({}) is False  # plain turns: chat/completions
+    assert llm._use_responses_api({}) is False  # helper calls: chat/completions
+    assert llm._use_responses_api({"stream": True}) is True
 
 
 def test_the_factory_refuses_grok_without_a_key():
@@ -105,25 +106,24 @@ def _recording_llm(handler, **kw):
     )
 
 
+RESPONSE = {"id": "resp_1", "object": "response", "created_at": 1, "model": GROK, "status": "in_progress",
+            "output": [], "tools": [], "tool_choice": "auto", "parallel_tool_calls": True}
+
+
 @pytest.mark.asyncio
-async def test_a_streamed_chat_turn_reports_usage_and_moves_request_notes():
-    """Chat Completions usage: https://docs.x.ai/developers/rest-api-reference/inference/chat-completions
-    (`stream_options.include_usage`; `completion_tokens_details.reasoning_tokens`;
-    `prompt_tokens_details.cached_tokens`)."""
+async def test_a_plain_turn_streams_from_the_responses_api_and_moves_request_notes():
+    """The Responses API keeps a finished answer, so a lost one can be fetched
+    (llm/recovery.py)."""
     requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        chunk = {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": GROK}
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_sse([
-            {**chunk, "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hi"}, "finish_reason": None}]},
-            {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
-            {**chunk, "choices": [], "usage": {
-                "prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 18,
-                "prompt_tokens_details": {"cached_tokens": 4, "text_tokens": 10, "audio_tokens": 0, "image_tokens": 0},
-                "completion_tokens_details": {"reasoning_tokens": 5, "audio_tokens": 0,
-                                              "accepted_prediction_tokens": 0, "rejected_prediction_tokens": 0},
-            }},
+            {"type": "response.created", "sequence_number": 0, "response": RESPONSE},
+            {"type": "response.completed", "sequence_number": 1, "response": {
+                **RESPONSE, "status": "completed",
+                "usage": {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 4}, "output_tokens": 8,
+                          "output_tokens_details": {"reasoning_tokens": 5}, "total_tokens": 18}}},
         ]))
 
     llm = _recording_llm(handler)
@@ -133,14 +133,13 @@ async def test_a_streamed_chat_turn_reports_usage_and_moves_request_notes():
         usage = chunk.usage_metadata or usage
 
     (request,) = requests
-    assert request.url.host == "api.x.ai" and request.url.path == "/v1/chat/completions"
-    body = json.loads(request.content)
-    assert body["stream_options"] == {"include_usage": True}
+    assert request.url.host == "api.x.ai" and request.url.path == "/v1/responses"
     # The per-request block left the question, so the next turn repeats it exactly.
-    assert body["messages"][-1]["role"] == "system" and body["messages"][-1]["content"].startswith(REQUEST_NOTES_HEADER)
-    assert body["messages"][-2]["content"] == [{"type": "text", "text": "q"}]
-    # langchain-xai counts reasoning tokens as output (xAI reports them apart).
-    assert usage["input_tokens"] == 10 and usage["output_tokens"] == 3 + 5
+    *_, asked, notes = json.loads(request.content)["input"]
+    assert notes["role"] == "system" and notes["content"].startswith(REQUEST_NOTES_HEADER)
+    assert asked["role"] == "user" and [part["text"] for part in asked["content"]] == ["q"]
+    # Reasoning is part of the output count here; it isn't added again.
+    assert usage["input_tokens"] == 10 and usage["output_tokens"] == 8
     assert usage["input_token_details"]["cache_read"] == 4
 
 

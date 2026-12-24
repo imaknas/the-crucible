@@ -19,6 +19,8 @@ from typing import Any, Awaitable, Callable, Mapping, Optional, Protocol
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import Runnable
 
+from app.llm.recovery import DEFAULT_RECOVERY, RecoveringClient, Recovery
+
 
 class ChatProvider(Protocol):
     """Builds chat models for one provider family."""
@@ -129,7 +131,7 @@ def _caching_chat_openai():
 
     class CachingChatOpenAI(ChatOpenAI):
         """ChatOpenAI whose requests keep the implicit cache breakpoint
-        reusable, and whose streamed replies count their usage once."""
+        reusable, and whose streamed replies come from the Responses API."""
 
         def _get_request_payload(self, input_, *, stop=None, **kwargs):
             payload = super()._get_request_payload(input_, stop=stop, **kwargs)
@@ -139,44 +141,37 @@ def _caching_chat_openai():
                 split_request_notes(payload["input"], role="developer")
             return payload
 
+        def _use_responses_api(self, payload):
+            return _streamed(payload) or super()._use_responses_api(payload)
+
         def _stream(self, *args, **kwargs):
-            usage = None
-            for chunk in super()._stream(*args, **kwargs):
-                usage = _take_usage(chunk) or usage
-                yield chunk
-            if usage:
-                yield _usage_chunk(usage)
+            return super()._stream(*args, **{**kwargs, "stream": True})
 
         async def _astream(self, *args, **kwargs):
-            usage = None
-            async for chunk in super()._astream(*args, **kwargs):
-                usage = _take_usage(chunk) or usage
+            async for chunk in super()._astream(*args, **{**kwargs, "stream": True}):
                 yield chunk
-            if usage:
-                yield _usage_chunk(usage)
 
     return CachingChatOpenAI
 
 
-# A streamed reply's usage is the sum of its chunks' usage. OpenAI's Chat
-# Completions stream gives the request's totals more than once (the last
-# content chunk and the usage chunk both carried them for gpt-6.2-sol): every
-# such reply recorded twice the tokens OpenAI billed (OpenAI's usage report,
-# 2026-11-29 to 12-05). Each chunk's usage is a total, so the last one is
-# kept and reported once.
-def _take_usage(chunk: Any) -> Any:
-    message = getattr(chunk, "message", None)
-    usage = getattr(message, "usage_metadata", None)
-    if usage:
-        message.usage_metadata = None
-    return usage
+# A streamed reply whose connection dies can be fetched whole once the
+# provider has finished it, but only from the Responses API, which stores
+# answers under an id (llm/recovery.py). So every streamed call to OpenAI and
+# xAI goes there. (OpenAI's Chat Completions stream also gave a request's
+# usage twice, which LangChain added up; a Responses stream gives it once.)
+def _streamed(payload: Mapping[str, Any]) -> bool:
+    return bool(payload.get("stream"))
 
 
-def _usage_chunk(usage: Any) -> Any:
-    from langchain_core.messages import AIMessageChunk
-    from langchain_core.outputs import ChatGenerationChunk
-
-    return ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=usage))
+def _recovering(llm: Any, recovery: Recovery) -> Any:
+    """`llm` with its streamed replies completed after a broken connection.
+    (Both providers are built with `stream_chunk_timeout=None`: LangChain
+    ends an async stream silent for 120 s, which a reasoning model is, and a
+    reply being fetched too. CallTimeout is the limit.)"""
+    for name in ("root_client", "root_async_client"):
+        if (client := getattr(llm, name)) is not None:
+            setattr(llm, name, RecoveringClient(client, recovery))
+    return llm
 
 
 @dataclass(frozen=True)
@@ -227,8 +222,9 @@ class KeepAlive:
     langchain-openai gives up after 30 s without an answer, which loses a
     paid reply to a short network outage; langchain-xai sets no probes, so a
     dead connection was noticed only by chat.STALL_SECONDS. Anthropic's SDK
-    sets its own (five minutes of probes). A connection given up mid-reply
-    is reported as "Request timed out."."""
+    sets its own (five minutes of probes). A reply from OpenAI or xAI whose
+    connection was given up is then fetched (llm/recovery.py); any other is
+    reported as "Request timed out."."""
 
     idle: int = 60
     interval: int = 30
@@ -281,14 +277,17 @@ def _effort(effort: Optional[str]) -> dict:
 
 
 class OpenAIProvider:
-    def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE):
+    def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE,
+                 recovery: Recovery = DEFAULT_RECOVERY):
         self.timeout = timeout
         self.keep_alive = keep_alive
+        self.recovery = recovery
 
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
         probes = {} if _behind_proxy() else {"http_socket_options": self.keep_alive.socket_options()}
-        return _caching_chat_openai()(model=model_id, timeout=self.timeout.httpx(), **probes, **_key("api_key", api_key),
-                                      **_effort(effort))
+        llm = _caching_chat_openai()(model=model_id, timeout=self.timeout.httpx(), stream_chunk_timeout=None, **probes,
+                                     **_key("api_key", api_key), **_effort(effort))
+        return _recovering(llm, self.recovery)
 
     def with_web_search(self, llm: Any) -> Runnable:
         return llm.bind_tools([{"type": "web_search_preview"}])
@@ -411,7 +410,8 @@ def _caching_chat_xai():
     from langchain_xai import ChatXAI
 
     class CachingChatXAI(ChatXAI):
-        """ChatXAI whose requests keep the reusable prefix intact."""
+        """ChatXAI whose requests keep the reusable prefix intact, and whose
+        streamed replies come from the Responses API."""
 
         def _get_request_payload(self, input_, *, stop=None, **kwargs):
             payload = super()._get_request_payload(input_, stop=stop, **kwargs)
@@ -421,25 +421,35 @@ def _caching_chat_xai():
                 split_request_notes(payload["input"])
             return payload
 
+        def _use_responses_api(self, payload):
+            return _streamed(payload) or super()._use_responses_api(payload)
+
+        def _stream(self, *args, **kwargs):
+            return super()._stream(*args, **{**kwargs, "stream": True})
+
+        async def _astream(self, *args, **kwargs):
+            async for chunk in super()._astream(*args, **{**kwargs, "stream": True}):
+                yield chunk
+
     return CachingChatXAI
 
 
 class XAIProvider:
-    """Grok models through langchain-xai. ChatXAI turns `stream_usage` on by
-    itself, so a streamed reply ends with its usage_metadata like the others.
+    """Grok models through langchain-xai.
 
-    Plain turns go to chat/completions (ChatXAI's default). A model the
-    catalog probe found answering only on the Responses API is sent there.
-    Web search binds xAI's search tool, which exists only on the Responses
-    API; binding a built-in tool makes langchain-openai, which ChatXAI
-    extends, send the request to api.x.ai/v1/responses."""
+    Streamed calls go to the Responses API (see _streamed), where xAI's
+    search tool lives too. Helper calls, which don't stream, go to
+    chat/completions, except for a model the catalog probe found answering
+    only on the Responses API."""
 
     def __init__(self, catalog: Optional[Callable[[], Mapping[str, Any]]] = None,
-                 timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE):
+                 timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE,
+                 recovery: Recovery = DEFAULT_RECOVERY):
         # What the catalog knows about each model; the committed catalog by default.
         self._catalog = catalog
         self.timeout = timeout
         self.keep_alive = keep_alive
+        self.recovery = recovery
 
     def _entry(self, model_id: str) -> Any:
         if self._catalog is None:
@@ -466,14 +476,16 @@ class XAIProvider:
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
         entry = self._entry(model_id)
         responses_only = bool(entry and entry.capabilities.get("api") == "responses")
-        return _caching_chat_xai()(
+        llm = _caching_chat_xai()(
             model=model_id,
             timeout=self.timeout.httpx(),
+            stream_chunk_timeout=None,
             **self._http_clients(),
             **_key("api_key", api_key),
             **({"use_responses_api": True} if responses_only else {}),
             **_effort(effort),
         )
+        return _recovering(llm, self.recovery)
 
     def with_web_search(self, llm: Any) -> Runnable:
         from app.catalog.sources import XAI_WEB_SEARCH_TOOL

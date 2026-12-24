@@ -13,10 +13,15 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from app.llm.providers import AnthropicProvider, CallTimeout, GoogleProvider, KeepAlive, OpenAIProvider, XAIProvider, unstreamed
+from app.llm.recovery import Recovery
 
-OPENAI_CHUNK = {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
-                "choices": [{"index": 0, "delta": {"role": "assistant", "content": "The answer begins"},
-                             "finish_reason": None}]}
+RESPONSES_EVENTS = [  # OpenAI and xAI
+    {"type": "response.created", "sequence_number": 0, "response": {
+        "id": "resp_1", "object": "response", "created_at": 0, "model": "m", "status": "in_progress", "output": [],
+        "parallel_tool_calls": True, "tool_choice": "auto", "tools": []}},
+    {"type": "response.output_text.delta", "sequence_number": 1, "item_id": "msg_1", "output_index": 0,
+     "content_index": 0, "delta": "The answer begins", "logprobs": []},
+]
 ANTHROPIC_EVENTS = [
     ("message_start", {"type": "message_start", "message": {
         "id": "m", "type": "message", "role": "assistant", "model": "m", "content": [], "stop_reason": None,
@@ -45,10 +50,15 @@ class _Stalling(http.server.BaseHTTPRequestHandler):
         if "/messages" in self.path:
             body = "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in ANTHROPIC_EVENTS)
         else:
-            body = f"data: {json.dumps(OPENAI_CHUNK)}\n\n"
+            body = "".join(f"data: {json.dumps(event)}\n\n" for event in RESPONSES_EVENTS)
         self.wfile.write(body.encode())
         self.wfile.flush()
         self.release.wait(30)  # stops sending, connection open
+
+    def do_GET(self):  # the reply was never finished: nothing to fetch
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def log_message(self, *_args):
         pass
@@ -67,9 +77,10 @@ def server():
 
 
 SHORT = CallTimeout(read=0.5, connect=0.5)
+BRIEF = Recovery(wait=0.3, first_pause=0.1)
 CASES = {
-    "openai": (lambda: OpenAIProvider(SHORT), "gpt-5.4", "OPENAI_BASE_URL", "/v1"),
-    "xai": (lambda: XAIProvider(catalog=lambda: {}, timeout=SHORT), "grok-4.7", "XAI_API_BASE", "/v1"),
+    "openai": (lambda: OpenAIProvider(SHORT, recovery=BRIEF), "gpt-5.4", "OPENAI_BASE_URL", "/v1"),
+    "xai": (lambda: XAIProvider(catalog=lambda: {}, timeout=SHORT, recovery=BRIEF), "grok-4.7", "XAI_API_BASE", "/v1"),
     "anthropic": (lambda: AnthropicProvider(catalog=lambda: {}, timeout=SHORT), "claude-sonnet-5", "ANTHROPIC_BASE_URL", ""),
 }
 
