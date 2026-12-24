@@ -64,6 +64,7 @@ dependencies = [
   # Not imported: sentence-transformers needs it. Declared so its source can be
   # chosen below.
   "torch>=2.14.1",
+  "httpx2>=2.16",
 ]
 
 [project.scripts]

@@ -11,6 +11,8 @@ Nothing else in the app branches on the provider.
 
 import asyncio
 import functools
+import socket
+import urllib.request
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping, Optional, Protocol
 
@@ -211,6 +213,44 @@ class CallTimeout:
 DEFAULT_CALL_TIMEOUT = CallTimeout()
 
 
+@dataclass(frozen=True)
+class KeepAlive:
+    """How a client notices that its connection to the provider died.
+
+    A connection can go silent for good without closing: the provider writes
+    the whole answer and bills it, and none of it arrives (Grok 4.7 and GPT-6.3
+    Astra, 2026-12-24). The operating system probes a connection that has been
+    idle for ``idle`` seconds, and gives it up after ``count`` probes,
+    ``interval`` seconds apart, went unanswered. A model that thinks in
+    silence is not affected: its provider's server answers the probes.
+
+    langchain-openai gives up after 30 s without an answer, which loses a
+    paid reply to a short network outage; langchain-xai sets no probes, so a
+    dead connection was noticed only by chat.STALL_SECONDS. Anthropic's SDK
+    sets its own (five minutes of probes). A connection given up mid-reply
+    is reported as "Request timed out."."""
+
+    idle: int = 60
+    interval: int = 30
+    count: int = 8
+
+    def socket_options(self) -> list[tuple[int, int, int]]:
+        # The idle time's option is called TCP_KEEPALIVE on macOS.
+        named = (("TCP_KEEPIDLE", self.idle), ("TCP_KEEPALIVE", self.idle),
+                 ("TCP_KEEPINTVL", self.interval), ("TCP_KEEPCNT", self.count))
+        return [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1),
+                *((socket.IPPROTO_TCP, getattr(socket, name), value) for name, value in named if hasattr(socket, name))]
+
+
+DEFAULT_KEEP_ALIVE = KeepAlive()
+
+
+def _behind_proxy() -> bool:
+    # A client given socket options stops reading the proxy settings, so
+    # behind a proxy the SDK's own client is kept.
+    return bool(urllib.request.getproxies())
+
+
 async def unstreamed(call: Awaitable[Any], model_id: str, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT) -> Any:
     """Await a call that isn't streamed (``ainvoke`` from a helper: a review,
     a check, a summary), giving up a little before the client would.
@@ -241,11 +281,13 @@ def _effort(effort: Optional[str]) -> dict:
 
 
 class OpenAIProvider:
-    def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT):
+    def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE):
         self.timeout = timeout
+        self.keep_alive = keep_alive
 
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
-        return _caching_chat_openai()(model=model_id, timeout=self.timeout.httpx(), **_key("api_key", api_key),
+        probes = {} if _behind_proxy() else {"http_socket_options": self.keep_alive.socket_options()}
+        return _caching_chat_openai()(model=model_id, timeout=self.timeout.httpx(), **probes, **_key("api_key", api_key),
                                       **_effort(effort))
 
     def with_web_search(self, llm: Any) -> Runnable:
@@ -393,10 +435,11 @@ class XAIProvider:
     extends, send the request to api.x.ai/v1/responses."""
 
     def __init__(self, catalog: Optional[Callable[[], Mapping[str, Any]]] = None,
-                 timeout: CallTimeout = DEFAULT_CALL_TIMEOUT):
+                 timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE):
         # What the catalog knows about each model; the committed catalog by default.
         self._catalog = catalog
         self.timeout = timeout
+        self.keep_alive = keep_alive
 
     def _entry(self, model_id: str) -> Any:
         if self._catalog is None:
@@ -405,12 +448,28 @@ class XAIProvider:
             return load_catalog().get(model_id)
         return self._catalog().get(model_id)
 
+    def _http_clients(self) -> dict:
+        """The HTTP clients ChatXAI is given: it ignores `http_socket_options`."""
+        if _behind_proxy():
+            return {}
+        import httpx2  # what the OpenAI SDK, which ChatXAI calls through, runs on
+
+        options = self.keep_alive.socket_options()
+        # The timeout goes with each request (the SDK's own).
+        return {
+            "http_client": httpx2.Client(
+                transport=httpx2.HTTPTransport(socket_options=options), follow_redirects=True),
+            "http_async_client": httpx2.AsyncClient(
+                transport=httpx2.AsyncHTTPTransport(socket_options=options), follow_redirects=True),
+        }
+
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
         entry = self._entry(model_id)
         responses_only = bool(entry and entry.capabilities.get("api") == "responses")
         return _caching_chat_xai()(
             model=model_id,
             timeout=self.timeout.httpx(),
+            **self._http_clients(),
             **_key("api_key", api_key),
             **({"use_responses_api": True} if responses_only else {}),
             **_effort(effort),

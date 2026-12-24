@@ -12,7 +12,7 @@ import time
 import pytest
 from langchain_core.messages import HumanMessage
 
-from app.llm.providers import AnthropicProvider, CallTimeout, GoogleProvider, OpenAIProvider, XAIProvider, unstreamed
+from app.llm.providers import AnthropicProvider, CallTimeout, GoogleProvider, KeepAlive, OpenAIProvider, XAIProvider, unstreamed
 
 OPENAI_CHUNK = {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
                 "choices": [{"index": 0, "delta": {"role": "assistant", "content": "The answer begins"},
@@ -124,3 +124,37 @@ async def test_an_unstreamed_call_is_given_up_once_before_the_client_resends_it(
         await unstreamed(llm.ainvoke([HumanMessage(content="Q?")]), "gpt-5.4", timeout)
     await asyncio.sleep(1.5)  # past the client's own limit: it would have sent it again by now
     assert _Stalling.requests == 1
+
+
+PROBED = {
+    "openai": lambda keep: OpenAIProvider(keep_alive=keep).create("gpt-5.4", "test-key"),
+    "xai": lambda keep: XAIProvider(catalog=lambda: {}, keep_alive=keep).create("grok-4.7", "test-key"),
+}
+
+
+def _socket_options(client):
+    return getattr(getattr(client._client._transport, "_pool", None), "_socket_options", None)
+
+
+@pytest.mark.parametrize("family", PROBED)
+def test_a_dead_connection_is_noticed_and_a_short_outage_survived(family, monkeypatch):
+    # xAI's client sent no probes at all: a dead connection held a paid
+    # answer's call until the stall limit.
+    monkeypatch.setattr("urllib.request.getproxies", dict)
+    keep = KeepAlive()
+    assert keep.interval * keep.count >= 180  # langchain-openai's 30 s lost replies
+    assert keep.idle + keep.interval * keep.count <= 600
+    llm = PROBED[family](keep)
+    for client in (llm.root_client, llm.root_async_client):
+        assert _socket_options(client) == keep.socket_options()
+        # The SDK's time limits still go with each request.
+        assert (client.timeout.connect, client.timeout.read) == (10.0, 1800.0)
+    names = {value for _level, _name, value in keep.socket_options()}
+    assert {keep.idle, keep.interval, keep.count} <= names
+
+
+@pytest.mark.parametrize("family", PROBED)
+def test_behind_a_proxy_the_sdks_own_client_is_kept(family, monkeypatch):
+    # A client given socket options would go around the proxy.
+    monkeypatch.setattr("urllib.request.getproxies", lambda: {"https": "http://proxy.test:3128"})
+    assert not _socket_options(PROBED[family](KeepAlive()).root_client)
