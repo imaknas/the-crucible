@@ -2237,6 +2237,7 @@ def spend(
     """
     as_json = _check_format(format_output)
     from app.services.arena import open_graph
+    from app.services.caller import renames_from_env
     from app.services.spend import GROUPINGS, recorded_calls, spend as spend_rows
 
     if by not in GROUPINGS:
@@ -2244,12 +2245,16 @@ def spend(
     if reconcile:
         _reconcile(since, as_json)
         return
+    try:
+        renames = renames_from_env(os.environ)
+    except ValueError as e:
+        _fail(str(e), as_json)
 
     async def collect():
         async with open_graph() as graph_app:
             return await recorded_calls(graph_app)
 
-    rows = spend_rows(_run(collect(), as_json), by=by, since=since)
+    rows = spend_rows(_run(collect(), as_json), by=by, since=since, renames=renames)
     if as_json:
         _emit_json({"by": by, "since": since, "rows": rows, "cost_usd": sum(r["cost_usd"] for r in rows)})
         return

@@ -9,7 +9,7 @@ taken from a tool's arguments (a model could write anything there).
 """
 
 from contextvars import ContextVar, Token
-from typing import Any, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 # Where a caller came from, most trustworthy first.
 PLATFORM = "platform"  # brunna's BRUNNA_CALLER, set by the platform that starts the process
@@ -30,6 +30,19 @@ def caller_from_env(env: Mapping[str, str]) -> Tuple[Optional[str], Optional[str
         if value := (env.get(name) or "").strip():
             return value, source
     return None, None
+
+
+def renames_from_env(env: Mapping[str, str]) -> Dict[str, str]:
+    """{old name: name now} from ``CRUCIBLE_CALLER_RENAMES``
+    ("old=new,older=new"), for a project that was renamed: its calls are
+    summed as one project's (spend.spend). What each call recorded stays."""
+    renames: Dict[str, str] = {}
+    for pair in filter(None, (p.strip() for p in (env.get("CRUCIBLE_CALLER_RENAMES") or "").split(","))):
+        old, _, new = (part.strip() for part in pair.partition("="))
+        if not old or not new:
+            raise ValueError(f"CRUCIBLE_CALLER_RENAMES is old=new pairs separated by commas; can't read {pair!r}.")
+        renames[old] = new
+    return renames
 
 
 def current_caller() -> Optional[str]:

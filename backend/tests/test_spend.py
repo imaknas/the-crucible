@@ -112,3 +112,23 @@ async def test_a_process_that_requires_a_caller_answers_no_turn_without_one():
     finally:
         factory_mod.install_model_factory(previous)
         reset_caller(token)
+
+
+def test_a_renamed_projects_calls_are_summed_under_its_name_now():
+    from app.services.caller import renames_from_env
+
+    def call(caller, source, cost):
+        return {"caller": caller, "source": source, "model": GPT, "day": "2026-12-01", "cost_usd": cost,
+                "unpriced": 0, "input_tokens": 10, "output_tokens": 1}
+
+    calls = [call("old-app", CONFIGURED, 1.0), call("new-app", PLATFORM, 2.0), call("other", PLATFORM, 0.5), call(None, None, 0.1)]
+    renames = renames_from_env({"CRUCIBLE_CALLER_RENAMES": " old-app = new-app, "})
+    rows = {r["key"]: r for r in spend.spend(calls, renames=renames)}
+    assert set(rows) == {"new-app", "other", None}
+    assert rows["new-app"]["calls"] == 2 and rows["new-app"]["cost_usd"] == 3.0
+    assert rows["new-app"]["sources"] == [CONFIGURED, PLATFORM]
+    assert calls[0]["caller"] == "old-app"
+    assert renames_from_env({}) == {}
+    for bad in ("old-app", "=new-app", "old-app="):
+        with pytest.raises(ValueError, match="CRUCIBLE_CALLER_RENAMES"):
+            renames_from_env({"CRUCIBLE_CALLER_RENAMES": bad})

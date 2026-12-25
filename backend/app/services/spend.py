@@ -77,12 +77,14 @@ async def recorded_calls(graph_app) -> List[Dict[str, Any]]:
     return calls
 
 
-def spend(calls: Iterable[Mapping[str, Any]], by: str = "caller", since: Optional[str] = None) -> List[Dict[str, Any]]:
+def spend(calls: Iterable[Mapping[str, Any]], by: str = "caller", since: Optional[str] = None,
+          renames: Optional[Mapping[str, str]] = None) -> List[Dict[str, Any]]:
     """The calls summed per ``by`` (caller, model or day), most spent first:
     [{key, calls, cost_usd, unpriced, input_tokens, output_tokens, sources}],
     ``sources`` saying where the callers came from (platform, configured,
     web; None for unknown).
-    ``since`` (YYYY-MM-DD) leaves out calls made before that day."""
+    ``since`` (YYYY-MM-DD) leaves out calls made before that day;
+    ``renames`` ({old: new}) counts a renamed project's calls under its name now."""
     if by not in GROUPINGS:
         raise ValueError(f"Group by one of {', '.join(GROUPINGS)}.")
     key = GROUPINGS[by]
@@ -90,8 +92,11 @@ def spend(calls: Iterable[Mapping[str, Any]], by: str = "caller", since: Optiona
     for c in calls:
         if since and (c["day"] or "") < since:
             continue
-        row = rows.setdefault(key(c), {"key": key(c), "calls": 0, "cost_usd": 0.0, "unpriced": 0,
-                                       "input_tokens": 0, "output_tokens": 0, "sources": []})
+        k = key(c)
+        if by == "caller" and k is not None:
+            k = (renames or {}).get(k, k)
+        row = rows.setdefault(k, {"key": k, "calls": 0, "cost_usd": 0.0, "unpriced": 0,
+                                  "input_tokens": 0, "output_tokens": 0, "sources": []})
         if c.get("source") not in row["sources"]:
             row["sources"].append(c.get("source"))
         row["calls"] += 1

@@ -19,6 +19,7 @@ Settings are environment variables, read from `backend/.env` (copy [`.env.exampl
 | `CHROMA_DIR` | No | Vector store directory (default `backend/chroma_db`) |
 | `CRUCIBLE_CALLER` | No | For the CLI and the MCP server: the project they run for, recorded with every model call so `crucible spend` can sum cost by project. brunna's `BRUNNA_CALLER`, when set, comes first; otherwise calls are recorded as unknown |
 | `CRUCIBLE_REQUIRE_CALLER` | No | `1`: the CLI and the MCP server refuse to call a model when neither `BRUNNA_CALLER` nor `CRUCIBLE_CALLER` names the project (reading, listing and `crucible spend` still work). The web UI is never refused |
+| `CRUCIBLE_CALLER_RENAMES` | No | For a project that was renamed: `old-name=new-name`, separated by commas. `crucible spend` counts the old name's calls under the new one; the records keep the name they were made with |
 | `XAI_MANAGEMENT_KEY` | No | For `crucible spend --reconcile`: an xAI management key with billing read only. Reads what xAI billed the app's `XAI_API_KEY` |
 | `OPENAI_ADMIN_KEY` | No | For `crucible spend --reconcile`: an OpenAI organization Admin key, made **read-only**. Reads what OpenAI billed the project the app's `OPENAI_API_KEY` belongs to |
 | `ANTHROPIC_ORG_KEY` | No | For `crucible spend --reconcile`: an Anthropic Admin API key (`sk-ant-admin…`; organizations only, not individual accounts). Reads the organization's cost report |
