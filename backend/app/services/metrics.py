@@ -42,7 +42,7 @@ from langchain_core.runnables.config import merge_configs
 
 from app.catalog.prices import ModelPrice, PriceBook, load_prices
 from app.llm.providers import billed_searches
-from app.services.caller import current_caller, current_caller_source
+from app.services.caller import current_caller, current_caller_session, current_caller_source
 from app.services.message_format import message_model
 from app.services.recall import INTERNAL_TAG
 from app.utils.helpers import extract_text
@@ -133,6 +133,8 @@ def call_entry(message: Any, model: Optional[str], kind: str) -> Optional[Dict[s
     if caller := current_caller():
         entry["caller"] = caller
         entry["caller_source"] = current_caller_source()
+        if session := current_caller_session():
+            entry["caller_session"] = session
     return entry
 
 

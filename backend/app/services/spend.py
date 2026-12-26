@@ -13,31 +13,32 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
 
 from app.core import database as db
 from app.services.metrics import HELPERS_KEY, message_metrics, snapshot_day, usage_summary
-from app.services.runs import CALLER_KEY, CALLER_SOURCE_KEY
+from app.services.runs import CALLER_KEY, CALLER_SESSION_KEY, CALLER_SOURCE_KEY
 
 GROUPINGS: Dict[str, Callable[[Mapping[str, Any]], Optional[str]]] = {
     "caller": lambda c: c["caller"],
+    "session": lambda c: c["session"],
     "model": lambda c: c["model"],
     "day": lambda c: c["day"],
 }
 
 
-def _call(caller, source, model, day, kind, cost, unpriced, input_tokens, output_tokens) -> Dict[str, Any]:
-    return {"caller": caller, "source": source if caller else None, "model": model, "day": day, "kind": kind,
+def _call(caller, source, session, model, day, kind, cost, unpriced, input_tokens, output_tokens) -> Dict[str, Any]:
+    return {"caller": caller, "source": source if caller else None, "session": session if caller else None, "model": model, "day": day, "kind": kind,
             "cost_usd": cost, "unpriced": unpriced, "input_tokens": input_tokens or 0, "output_tokens": output_tokens or 0}
 
 
 def _stored(entry: Mapping[str, Any], day: Optional[str], kind: str, caller: Optional[str] = None,
-            source: Optional[str] = None) -> Dict[str, Any]:
+            source: Optional[str] = None, session: Optional[str] = None) -> Dict[str, Any]:
     u = usage_summary([entry], day=day)
     if "caller" in entry:
-        caller, source = entry["caller"], entry.get("caller_source")
-    return _call(caller, source, entry.get("model"), day, entry.get("kind") or kind,
+        caller, source, session = entry["caller"], entry.get("caller_source"), entry.get("caller_session")
+    return _call(caller, source, session, entry.get("model"), day, entry.get("kind") or kind,
                  u["cost_usd"], u["unpriced"], u["input_tokens"], u["output_tokens"])
 
 
 async def recorded_calls(graph_app) -> List[Dict[str, Any]]:
-    """Every priced model call the database records: {caller, model, day,
+    """Every priced model call the database records: {caller, session, model, day,
     kind, cost_usd (None: no known price), unpriced, input_tokens,
     output_tokens}."""
     from app.services.tree import load_thread_states
@@ -61,13 +62,14 @@ async def recorded_calls(graph_app) -> List[Dict[str, Any]]:
             day = snapshot_day(state)
             caller = (state.metadata or {}).get(CALLER_KEY)
             source = (state.metadata or {}).get(CALLER_SOURCE_KEY) or None
+            session = (state.metadata or {}).get(CALLER_SESSION_KEY) or None
             m = message_metrics(msg, day=day)
             if m and m.get("input_tokens") is not None:
-                calls.append(_call(caller, source, getattr(msg, "name", None) or state.values.get("active_peer"), day,
+                calls.append(_call(caller, source, session, getattr(msg, "name", None) or state.values.get("active_peer"), day,
                                    "reply", m["cost_usd"], int(m["cost_usd"] is None),
                                    m["input_tokens"], m["output_tokens"]))
             for entry in (msg.additional_kwargs or {}).get(HELPERS_KEY) or []:
-                calls.append(_stored(entry, day, "helper", caller, source))
+                calls.append(_stored(entry, day, "helper", caller, source, session))
     for kind, _thread, record in db.stored_call_records():
         stored = record.get("calls") or {}
         calls.extend(_stored(e, stored.get("day"), kind) for e in stored.get("calls") or [])
@@ -79,23 +81,25 @@ async def recorded_calls(graph_app) -> List[Dict[str, Any]]:
 
 def spend(calls: Iterable[Mapping[str, Any]], by: str = "caller", since: Optional[str] = None,
           renames: Optional[Mapping[str, str]] = None) -> List[Dict[str, Any]]:
-    """The calls summed per ``by`` (caller, model or day), most spent first:
+    """The calls summed per ``by`` (caller, session, model or day), most spent first:
     [{key, calls, cost_usd, unpriced, input_tokens, output_tokens, sources}],
     ``sources`` saying where the callers came from (platform, configured,
     web; None for unknown).
     ``since`` (YYYY-MM-DD) leaves out calls made before that day;
+    by session, a row also names its ``caller``;
     ``renames`` ({old: new}) counts a renamed project's calls under its name now."""
     if by not in GROUPINGS:
         raise ValueError(f"Group by one of {', '.join(GROUPINGS)}.")
     key = GROUPINGS[by]
-    rows: Dict[Optional[str], Dict[str, Any]] = {}
+    rows: Dict[Any, Dict[str, Any]] = {}
     for c in calls:
         if since and (c["day"] or "") < since:
             continue
-        k = key(c)
-        if by == "caller" and k is not None:
-            k = (renames or {}).get(k, k)
-        row = rows.setdefault(k, {"key": k, "calls": 0, "cost_usd": 0.0, "unpriced": 0,
+        caller = (renames or {}).get(c["caller"], c["caller"])
+        k = caller if by == "caller" else key(c)
+        # A project's calls with no session known are a row of their own.
+        group = (caller, k) if by == "session" else k
+        row = rows.setdefault(group, {"key": k, **({"caller": caller} if by == "session" else {}), "calls": 0, "cost_usd": 0.0, "unpriced": 0,
                                   "input_tokens": 0, "output_tokens": 0, "sources": []})
         if c.get("source") not in row["sources"]:
             row["sources"].append(c.get("source"))

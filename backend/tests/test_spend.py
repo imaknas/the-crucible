@@ -1,6 +1,7 @@
 """Who made each model call (services/caller.py) and what the calls cost
 by project, model or day (services/spend.py, `crucible spend`)."""
 
+import asyncio
 import os
 from unittest.mock import patch
 
@@ -132,3 +133,77 @@ def test_a_renamed_projects_calls_are_summed_under_its_name_now():
     for bad in ("old-app", "=new-app", "old-app="):
         with pytest.raises(ValueError, match="CRUCIBLE_CALLER_RENAMES"):
             renames_from_env({"CRUCIBLE_CALLER_RENAMES": bad})
+
+
+# ─── The session a call came from ────────────────────────────────
+
+
+async def _by_session(db_path, monkeypatch):
+    point(monkeypatch, db_path=str(db_path))
+    async with arena.open_graph() as g:
+        calls = await spend.recorded_calls(g)
+    return {(r["caller"], r["key"]): r["calls"] for r in spend.spend(calls, by="session")}
+
+
+@pytest.mark.asyncio
+async def test_each_mcp_call_is_recorded_under_the_session_it_names(tmp_path, monkeypatch):
+    """One server outlives a session's /clear, so the session comes with each
+    call, and what the call starts (a job, a task) keeps it."""
+    from tests.stdio_server import StdioServer, envelope
+
+    ask = {"prompt": "Q?", "models": [GPT], "synthesize": False}
+
+    def named(session):
+        return {"brunna/caller-session": session}
+
+    server = await StdioServer.start(tmp_path, env={"BRUNNA_CALLER": "notes-app"})
+    try:
+        await server.call("invoke_arena", ask, named("one"))
+        await server.call("invoke_arena", ask, named("two"))
+        await server.call("invoke_arena", ask)
+        job = (await server.call("start_job", {"tool": "invoke_arena", "arguments": ask}, named("two")))["structuredContent"]
+        await server.call("job_status", {"job_id": job["job_id"], "wait_seconds": 30}, named("three"))
+    finally:
+        server.kill()
+    modern = await StdioServer.start(tmp_path, handshake=False, env={"BRUNNA_CALLER": "notes-app"})
+    try:
+        task = await modern.call("invoke_arena", ask, {**envelope(tasks=True), **named("four")})
+        for _ in range(300):
+            got = await modern.request("tasks/get", {"taskId": task["taskId"], "_meta": envelope(tasks=True)})
+            if got["result"]["status"] != "working":
+                break
+            await asyncio.sleep(0.1)
+    finally:
+        modern.kill()
+    assert await _by_session(tmp_path / "d.sqlite", monkeypatch) == {
+        ("notes-app", "one"): 1, ("notes-app", "two"): 2, ("notes-app", None): 1, ("notes-app", "four"): 1,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_session_counts_only_when_the_platform_names_the_caller(tmp_path, monkeypatch):
+    from tests.stdio_server import StdioServer
+
+    server = await StdioServer.start(tmp_path, env={"CRUCIBLE_CALLER": "notes-app"})
+    try:
+        await server.call("invoke_arena", {"prompt": "Q?", "models": [GPT], "synthesize": False},
+                          {"brunna/caller-session": "made-up"})
+    finally:
+        server.kill()
+    assert await _by_session(tmp_path / "d.sqlite", monkeypatch) == {("notes-app", None): 1}
+
+
+def test_a_cli_run_takes_its_session_from_the_environment():
+    from app.services import caller as caller_mod
+    from app.services.metrics import call_entry
+
+    msg = AIMessage(content="x", usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2})
+    before, session = set_caller(None), caller_mod.set_caller_session(None)
+    try:
+        caller_mod.enter_caller({"BRUNNA_CALLER": "notes-app", "BRUNNA_CALLER_SESSION": "s-1"})
+        assert call_entry(msg, GPT, "summary")["caller_session"] == "s-1"
+        caller_mod.enter_caller({"BRUNNA_CALLER": "notes-app"})
+        assert "caller_session" not in call_entry(msg, GPT, "summary")
+    finally:
+        caller_mod.reset_caller_session(session)
+        reset_caller(before)

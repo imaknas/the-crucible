@@ -17,9 +17,10 @@ from app.services.documents import turn_documents
 from app.services.message_format import reply_angle, reply_effort, reply_incomplete
 from app.services.metrics import message_metrics, metered, snapshot_day
 from app.services.recall import INTERNAL_TAG
-from app.services.caller import current_caller, current_caller_source
+from app.services.caller import current_caller, current_caller_session, current_caller_source
 from app.services.runs import (
     CALLER_KEY,
+    CALLER_SESSION_KEY,
     CALLER_SOURCE_KEY,
     SYNTHESIS_TURN,
     TURN_KIND_KEY,
@@ -238,6 +239,8 @@ async def stream_turn(
     if caller := current_caller():
         config["configurable"][CALLER_KEY] = caller
         config["configurable"][CALLER_SOURCE_KEY] = current_caller_source() or ""
+        if session := current_caller_session():
+            config["configurable"][CALLER_SESSION_KEY] = session
     run_id = tag_run(config)
     # Every model call of this run, so the reply can say what the calls
     # before it (a summary, document grading, recall) took.

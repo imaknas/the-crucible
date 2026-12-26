@@ -34,6 +34,7 @@ from uuid import uuid4
 from fastmcp import FastMCP
 from mcp import types as mcp_types
 from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import Middleware
 
 from app.core import database as db
 from app.core.database import ThreadDocumentStore
@@ -42,7 +43,7 @@ from app.mcp_tasks import JobTasks
 from app.registry import display_name, family_of
 from app.services import arena as arena_svc
 from app.services.drain import METHOD as DRAIN_METHOD, Drain
-from app.services.caller import current_caller_source
+from app.services.caller import SESSION_META, current_caller_source, reset_caller_session, set_caller_session
 from app.services.jobs import Jobs, in_job
 from app.services.referee import default_synthesizer
 from app.services import debate as debate_svc
@@ -68,7 +69,23 @@ async def _lifespan(_server):
             await LATE.close()
 
 
-mcp = FastMCP("The Crucible", lifespan=_lifespan)
+
+
+class CallerSession(Middleware):
+    """Each tool call runs as the session its request names, jobs, tasks and
+    late answers it starts included: they inherit its context. Read per call,
+    since one server outlives a session's /clear."""
+
+    async def on_call_tool(self, context, call_next):
+        request = context.fastmcp_context.request_context if context.fastmcp_context else None
+        token = set_caller_session((request.meta or {}).get(SESSION_META) if request else None)
+        try:
+            return await call_next(context)
+        finally:
+            reset_caller_session(token)
+
+
+mcp = FastMCP("The Crucible", lifespan=_lifespan, middleware=[CallerSession()])
 
 
 # Tool calls running now: a server draining for a new version waits for them.

@@ -2222,7 +2222,7 @@ def models(
 
 @app.command()
 def spend(
-    by: str = typer.Option("caller", "--by", help="Group by caller (the project that made the calls), model or day."),
+    by: str = typer.Option("caller", "--by", help="Group by caller (the project that made the calls), session (the agent session, when the platform says), model or day."),
     since: Optional[str] = typer.Option(None, "--since", help="Only calls from this day on (YYYY-MM-DD, UTC)."),
     reconcile: bool = typer.Option(False, "--reconcile", help="Set what each provider billed (its own usage API, "
                                    "read with the usage credentials in .env) against what was recorded, per day. "
@@ -2273,6 +2273,8 @@ def spend(
     for r in rows:
         cost = f"${r['cost_usd']:,.4f}" + (f" + {r['unpriced']} unpriced" if r["unpriced"] else "")
         label = r["key"] or "(unknown)"
+        if by == "session":
+            label = f"{r['caller'] or '(unknown)'} · {r['key'] or 'session unknown'}"
         if by == "caller" and r["key"] and r["sources"] != ["platform"]:
             # Named by whoever set the server up, not by the platform: weaker.
             label += f" ({', '.join(s or 'unknown' for s in r['sources'])})"

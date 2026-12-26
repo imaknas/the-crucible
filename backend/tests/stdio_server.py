@@ -27,11 +27,12 @@ class StdioServer:
         self.proc, self.next_id = proc, 0
 
     @classmethod
-    async def start(cls, tmp_path, delay="0.01", handshake=True):
+    async def start(cls, tmp_path, delay="0.01", handshake=True, env=None):
         """A server on the data under ``tmp_path`` (two servers started on the
         same folder share it). ``handshake``: initialize as a client of the
-        older protocols does; without it, requests carry the modern envelope."""
-        env = {**os.environ, **KEYS, "CRUCIBLE_FAKE_LLM": "1", "CRUCIBLE_FAKE_LLM_DELAY": delay,
+        older protocols does; without it, requests carry the modern envelope.
+        ``env``: more environment, such as the caller a platform names."""
+        env = {**{k: v for k, v in os.environ.items() if not k.startswith("BRUNNA_")}, **(env or {}), **KEYS, "CRUCIBLE_FAKE_LLM": "1", "CRUCIBLE_FAKE_LLM_DELAY": delay,
                "DATABASE_PATH": str(tmp_path / "d.sqlite"), "UPLOAD_DIR": str(tmp_path / "u"),
                "CHROMA_DIR": str(tmp_path / "c")}
         proc = await asyncio.create_subprocess_exec(

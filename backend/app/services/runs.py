@@ -42,6 +42,8 @@ AUTHOR_KEY = "crucible_author"
 CALLER_KEY = "crucible_caller"
 # Where that caller came from: "platform", "configured" or "web" (services/caller.py).
 CALLER_SOURCE_KEY = "crucible_caller_source"
+# The session of that project the call came from, when the platform says.
+CALLER_SESSION_KEY = "crucible_caller_session"
 # Shared by every run of one turn (each model answering the same message), so
 # readers can group the replies to it even when they sit on different branches.
 TURN_ID_KEY = "crucible_turn_id"

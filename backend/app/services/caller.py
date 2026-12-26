@@ -19,6 +19,14 @@ WEB = "web"  # the web UI's own server: its turns are the person's
 # The web UI's caller, whatever folder its server was started from.
 WEB_UI = "web UI"
 
+# The coding agent's session a call came from, as brunna names it: with each
+# MCP tools/call (one server outlives a session's /clear, which changes the
+# id), or in the environment of a CLI run.
+SESSION_META = "brunna/caller-session"
+SESSION_ENV = "BRUNNA_CALLER_SESSION"
+MAX_SESSION_CHARS = 200
+
+_session: ContextVar[Optional[str]] = ContextVar("crucible_caller_session", default=None)
 _current: ContextVar[Tuple[Optional[str], Optional[str]]] = ContextVar("crucible_caller", default=(None, None))
 
 
@@ -61,6 +69,22 @@ def reset_caller(token: Token) -> None:
     _current.reset(token)
 
 
+def current_caller_session() -> Optional[str]:
+    """The session the current call came from, or None when it isn't known."""
+    return _session.get()
+
+
+def set_caller_session(session: Any) -> Token:
+    """Record the session of what runs from here on. Kept only under a caller
+    the platform named: any other client could write what it likes there."""
+    known = current_caller_source() == PLATFORM and isinstance(session, str) and session.strip()
+    return _session.set(session.strip()[:MAX_SESSION_CHARS] if known else None)
+
+
+def reset_caller_session(token: Token) -> None:
+    _session.reset(token)
+
+
 class CallerUnknown(ValueError):
     """A model call with no caller, where the process requires one."""
 
@@ -93,10 +117,11 @@ def required(env: Mapping[str, str]) -> bool:
 
 
 def enter_caller(env: Mapping[str, str]) -> None:
-    """What a CLI or MCP entry point does at start: set the caller its
-    environment names and, when the environment requires one, refuse model
+    """What a CLI or MCP entry point does at start: set the caller (and, for
+    a CLI run, the session) its environment names and, when the environment requires one, refuse model
     calls without it."""
     set_caller(*caller_from_env(env))
+    set_caller_session(env.get(SESSION_ENV))
     if required(env):
         from app.llm.factory import default_model_factory, install_model_factory
 
