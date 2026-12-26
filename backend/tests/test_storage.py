@@ -1,5 +1,6 @@
 """Where the app stores things is chosen by the entry point (core/storage.py)."""
 
+import os
 import asyncio
 import contextvars
 
@@ -7,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core import database as db
-from app.core.storage import NoStorage, Storage, current_storage, reset_storage, set_storage
+from app.core.storage import current_storage, env_file, MissingData, NoStorage, reset_storage, set_storage, Storage
 
 
 def test_two_storages_in_one_process_stay_apart(tmp_path):
@@ -76,3 +77,34 @@ def test_a_brunna_service_keeps_everything_in_its_state_folder_and_has_no_env_fi
     # Outside a service: backend/ and backend/.env, as before.
     plain = Storage.from_env({})
     assert plain.db_path.endswith("backend/checkpoints.sqlite") and plain.env_path.endswith("backend/.env")
+
+
+# ─── Run from a prepared copy of a version ───────────────────────
+
+
+def test_a_copy_finds_what_git_lacks_in_the_live_folder(tmp_path):
+    backend = tmp_path / "project" / "backend"
+    backend.mkdir(parents=True)
+    env = {"BRUNNA_SERVICE_FOLDER": str(tmp_path / "project")}
+    with pytest.raises(MissingData, match=r"\.env is missing"):
+        env_file(env)
+    (backend / ".env").write_text("OPENAI_API_KEY=k\n")
+    with pytest.raises(MissingData, match="checkpoints.sqlite is missing"):
+        Storage.from_env(env)
+    assert not (backend / "checkpoints.sqlite").exists()
+    (backend / "checkpoints.sqlite").touch()
+    assert Storage.from_env(env) == Storage(
+        db_path=str(backend / "checkpoints.sqlite"), upload_dir=str(backend / "uploads"),
+        chroma_dir=str(backend / "chroma_db"), env_path=str(backend / ".env"))
+
+
+def test_without_a_live_folder_the_app_uses_its_own_and_starts_empty():
+    storage = Storage.from_env({})
+    assert storage.env_path == env_file({}) and storage.env_path.endswith("/backend/.env")
+    assert os.path.dirname(storage.db_path) == os.path.dirname(storage.env_path)
+
+
+def test_an_installed_service_keeps_to_its_state_folder(tmp_path):
+    env = {"BRUNNA_SERVICE_STATE": str(tmp_path), "BRUNNA_SERVICE_FOLDER": "/elsewhere"}
+    storage = Storage.from_env(env)
+    assert storage.env_path is None and storage.db_path == str(tmp_path / "checkpoints.sqlite")

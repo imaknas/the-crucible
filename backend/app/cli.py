@@ -56,13 +56,17 @@ def _main(
 
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(message)s")
     logging.getLogger("app").setLevel(logging.INFO if verbose else logging.WARNING)
-    _load_env()
-    from app.core.storage import Storage, has_storage
+    from app.core.storage import MissingData, Storage, has_storage
 
-    # The app's locations, unless whoever runs the CLI already chose (tests,
-    # a program embedding it).
-    if not has_storage():
-        set_storage(Storage.from_env())
+    try:
+        _load_env()
+        # The app's locations, unless whoever runs the CLI already chose (tests,
+        # a program embedding it).
+        if not has_storage():
+            set_storage(Storage.from_env())
+    except MissingData as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1)
     from app.services.caller import current_caller, enter_caller
 
     # Which project runs this command, recorded with every call it makes

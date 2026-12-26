@@ -29,11 +29,37 @@ _BACKEND = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # and the provider keys arrive as environment variables, with no .env.
 SERVICE_STATE_VAR = "BRUNNA_SERVICE_STATE"
 
+# Set by brunna when it runs this project's own service from a prepared,
+# read-only copy of one version: the project's live folder, which holds what
+# git doesn't (backend/.env, the database, uploads, the search index).
+SERVICE_FOLDER_VAR = "BRUNNA_SERVICE_FOLDER"
+
+
+class MissingData(RuntimeError):
+    """The live folder a copy was pointed at lacks what the app keeps there."""
+
+
+def _home(environ: Mapping[str, str]) -> str:
+    """Where the .env and the stored data are: beside the code, unless it
+    runs from a copy."""
+    live = environ.get(SERVICE_FOLDER_VAR)
+    return os.path.join(live, "backend") if live else _BACKEND
+
+
+def _kept(environ: Mapping[str, str], name: str) -> str:
+    """A file of the app's home. A copy never starts without it: it would
+    answer from an empty database, or without keys, and look like it works."""
+    path = os.path.join(_home(environ), name)
+    if environ.get(SERVICE_FOLDER_VAR) and not os.path.isfile(path):
+        raise MissingData(f"{path} is missing. {SERVICE_FOLDER_VAR} must name the project folder whose backend/ "
+                          "holds the app's .env and database.")
+    return path
+
 
 def env_file(environ: Mapping[str, str] = os.environ) -> Optional[str]:
-    """The .env an entry point loads keys from: backend/.env, or None when
-    the app runs as a service."""
-    return None if environ.get(SERVICE_STATE_VAR) else os.path.join(_BACKEND, ".env")
+    """The .env an entry point loads keys from: backend/.env (the live
+    folder's, for a copy), or None when the app runs as an installed service."""
+    return None if environ.get(SERVICE_STATE_VAR) else _kept(environ, ".env")
 
 
 @dataclass(frozen=True)
@@ -47,12 +73,15 @@ class Storage:
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] = os.environ) -> "Storage":
-        """The app's own locations: backend/, or the state folder brunna gives
-        a service (SERVICE_STATE_VAR), unless DATABASE_PATH, UPLOAD_DIR or
+        """The app's own locations: backend/ (the live folder's, for a copy:
+        SERVICE_FOLDER_VAR), or the state folder brunna gives an installed
+        service (SERVICE_STATE_VAR), unless DATABASE_PATH, UPLOAD_DIR or
         CHROMA_DIR say otherwise (Docker, the e2e fixture)."""
-        root = environ.get(SERVICE_STATE_VAR) or _BACKEND
+        state = environ.get(SERVICE_STATE_VAR)
+        root = state or _home(environ)
+        database = "checkpoints.sqlite"
         return cls(
-            db_path=environ.get("DATABASE_PATH") or os.path.join(root, "checkpoints.sqlite"),
+            db_path=environ.get("DATABASE_PATH") or (os.path.join(state, database) if state else _kept(environ, database)),
             upload_dir=environ.get("UPLOAD_DIR") or os.path.join(root, "uploads"),
             chroma_dir=environ.get("CHROMA_DIR") or os.path.join(root, "chroma_db"),
             env_path=env_file(environ),
