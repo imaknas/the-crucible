@@ -215,7 +215,11 @@ def _answer(event: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _warn_incomplete(result: Dict[str, Any], event: Dict[str, Any]) -> None:
-    if warning := incomplete_warning(event):
+    """Say in the result's warnings what an answer lacks, or that there is none."""
+    if event.get("error"):
+        result["warnings"].append(f"{display_name(event['model'])} gave no answer: the call failed, which says nothing "
+                                  f"about what the model would answer ({event['error']})")
+    elif warning := incomplete_warning(event):
         result["warnings"].append(warning)
 
 
@@ -315,7 +319,7 @@ async def invoke_arena(
     thread, where its reply will land.
     `warnings` say what weakens the answers as independent evidence: default
     models left out for want of a key, every answer from one provider, a
-    synthesizer that also answered; and which answers are incomplete. An
+    synthesizer that also answered; which models' calls failed, and which answers are incomplete. An
     answer's `incomplete` is null for a whole one, else {kind, message}:
     "cut_off" (it reached its output limit, so the end is missing) or
     "no_answer" (it spent the limit reasoning and wrote nothing, with no

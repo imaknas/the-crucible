@@ -54,6 +54,15 @@ def test_the_message_says_why():
     assert reply_incomplete(HumanMessage(content="")) is None
 
 
+class GenericFake(BaseChatModel):
+    @property
+    def _llm_type(self):
+        return "whole"
+
+    def _generate(self, messages, *args, **kwargs):
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content="A whole answer."))])
+
+
 @pytest.fixture
 def models(tmp_path, monkeypatch):
     point(monkeypatch, db_path=str(tmp_path / "incomplete.sqlite"))
@@ -121,6 +130,24 @@ async def test_a_lone_empty_answer_is_an_error_that_keeps_its_thread(models):
             await client.call_tool("invoke_arena", {"prompt": "Q?", "models": [BLANK]})
     (thread_id,) = db.checkpointed_thread_ids()
     assert thread_id in str(failure.value)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_call_is_not_taken_for_a_models_answer(models):
+    """One model's call breaking (a bug here, say) left only an empty answer
+    with an `error` field, which callers read as the model declining."""
+    from app.mcp_server import mcp
+
+    def broken(model_id, toggles=None):
+        raise AttributeError("module has no attribute 'x'")
+
+    ok = CallableModelFactory(lambda model_id, toggles=None: broken(model_id) if model_id == BLANK else GenericFake())
+    with use_model_factory(ok):
+        async with Client(mcp) as client:
+            res = (await client.call_tool("invoke_arena", {"prompt": "Q?", "models": [WHOLE, BLANK], "synthesize": False})).data
+    assert [a["error"] is None for a in res["answers"]].count(True) == 1
+    (warning,) = [w for w in res["warnings"] if w.startswith("Gemini 4 Carbon")]
+    assert "the call failed" in warning and "no attribute 'x'" in warning
 
 
 def test_the_cli_prints_what_is_missing(models):
