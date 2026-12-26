@@ -241,8 +241,9 @@ class AnthropicBilling:
 
 
 GEMINI_SERVICE = "generativelanguage.googleapis.com"
-# The calls that answer (GetModel, ListModels and the like are free).
-GENERATING = ("GenerateContent", "StreamGenerateContent")
+# The calls that answer (GetModel, ListModels and the like are free): Google's
+# names for generateContent and for the Interactions API's create.
+GENERATING = ("GenerateContent", "StreamGenerateContent", "CreateInteractionHttp")
 
 
 class GoogleBilling:

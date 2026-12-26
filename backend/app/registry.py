@@ -19,6 +19,17 @@ from app.catalog.names import is_dated_snapshot, listed_id
 # `limit` is the soft context threshold that triggers summarisation/pruning in
 # `graph.py:get_token_limit()` — deliberately conservative, not the hard API
 # window. Anthropic values are 70% of the window reported by the models API.
+#
+# `long_output` is how many tokens (reasoning included) an answer at medium
+# effort or above may take on a Gemini model that can write past 65,536
+# ("long decode", https://aistudio.google.com/docs/long-decode). Google allows
+# up to the whole window; this is twice the usual limit, which leaves room
+# after a long think and bounds what one answer costs. Past the first stretch
+# Google bills the prompt and the answer so far as input again for each
+# stretch it goes on: a Carbon answer of 101,720 tokens to a prompt of 4,944
+# was billed 193,141 input tokens, $2.81; a full one would be about $4.
+GEMINI_LONG_OUTPUT = 131_072
+
 MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
     # ─── OpenAI ────────────────────────────────────────────────
     "gpt-6.3-astra": {
@@ -279,11 +290,12 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "gemini-4-carbon": {
         "family": "google",
         "id": "gemini-4-carbon",
+        "long_output": GEMINI_LONG_OUTPUT,
         "name": "Gemini 4 Carbon",
         "desc": "Flagship",
-        "note": "Prefer medium effort, its provider's default. At high it can spend its whole output limit "
-        "(65,536 tokens) reasoning: 7 of 40 long answers here were cut off or empty, and billed; "
-        "at medium none of 9 (counted 2026-12-26).",
+        "note": "Prefer medium effort, its provider's default. At high it may think for a quarter of an hour "
+        "before its first word and cost two to four times as much: a review took 101,720 output tokens, "
+        "17 minutes and $2.81 (2026-12-26).",
         "limit": 800_000,
         "native_search": True,
     },
@@ -300,6 +312,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "gemini-4-neon": {
         "family": "google",
         "id": "gemini-4-neon",
+        "long_output": GEMINI_LONG_OUTPUT,
         "name": "Gemini 4 Neon",
         "desc": "Balanced",
         "limit": 800_000,
@@ -309,6 +322,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "gemini-helium": {
         "family": "google",
         "id": "gemini-helium",
+        "long_output": GEMINI_LONG_OUTPUT,
         "name": "Gemini Helium",
         "desc": "Fast",
         "limit": 800_000,
@@ -317,6 +331,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "gemini-4-hydrogen": {
         "family": "google",
         "id": "gemini-4-hydrogen",
+        "long_output": GEMINI_LONG_OUTPUT,
         "name": "Gemini 4 Hydrogen",
         "desc": "Fast",
         "limit": 800_000,

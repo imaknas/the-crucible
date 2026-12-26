@@ -130,9 +130,12 @@ def _google(tables, rows=(), first=None):
                 return {"resource": {"labels": {"method": method}}, "metric": {"labels": {"response_code_class": code}},
                         "points": [{"interval": {"endTime": end}, "value": {"int64Value": str(n)}} for end, n in points]}
             gen = "google.ai.generativelanguage.v1beta.GenerativeService.StreamGenerateContent"
+            interactions = "google.learning.gemini.api.interactions.v1beta.InteractionsService"
             return httpx.Response(200, json={"timeSeries": [
                 # Periods end at UTC midnight: the one ending 12-05 is 12-04.
-                series(gen, "2xx", [("2026-12-05T00:00:00Z", 9), ("2026-12-06T00:00:00Z", 3)]),
+                series(gen, "2xx", [("2026-12-05T00:00:00Z", 7), ("2026-12-06T00:00:00Z", 3)]),
+                series(f"{interactions}.CreateInteractionHttp", "2xx", [("2026-12-05T00:00:00Z", 2)]),
+                series(f"{interactions}.DeleteInteractionHttp", "2xx", [("2026-12-05T00:00:00Z", 2)]),
                 series(gen, "4xx", [("2026-12-05T00:00:00Z", 2)]),
                 series("google.ai.generativelanguage.v1beta.ModelService.ListModels", "2xx", [("2026-12-05T00:00:00Z", 40)]),
             ]})

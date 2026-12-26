@@ -90,3 +90,13 @@ def test_the_overridden_google_method_exists_and_builds_the_request(monkeypatch)
     config = request["config"]
     for name in SAMPLING_PARAMETERS:
         assert getattr(config, name) is None, name
+
+
+def test_the_place_a_background_gemini_answer_hooks_in_is_still_used():
+    """GoogleProvider puts its own interactions resource where the package
+    keeps the one it streams from; tests/test_gemini_background.py checks
+    the request that comes out."""
+    from langchain_google_genai import _interactions_stream, chat_models
+
+    assert "_private_sync_interactions" in vars(chat_models._ClientCleanup(None))
+    assert "_get_scoped_interactions_client" in _interactions_stream.stream_interactions.__code__.co_names

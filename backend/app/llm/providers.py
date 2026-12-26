@@ -20,6 +20,7 @@ from typing import Any, Awaitable, Callable, Mapping, Optional, Protocol
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import Runnable
 
+from app.llm.gemini_background import BackgroundInteractions
 from app.llm.recovery import DEFAULT_RECOVERY, RecoveringClient, Recovery
 
 
@@ -386,6 +387,31 @@ def _chat_google():
 
 
 @functools.lru_cache(maxsize=1)
+def _long_chat_google():
+    from langchain_google_genai import chat_models
+
+    class LongAnswerChatGoogle(_chat_google()):
+        """Streams from the Interactions API, as an answer written in the
+        background at Google (llm/gemini_background.py), of up to
+        `streamed_output_tokens`. A call without streaming (the helpers)
+        goes to generateContent like any other Gemini model's."""
+
+        streamed_output_tokens: int
+        recovery: Any = None
+
+        def _stream(self, *args, **kwargs):
+            # The package keeps the resource it calls beside the client.
+            interactions, _ = chat_models._get_scoped_interactions_client(self)
+            if not isinstance(interactions, BackgroundInteractions):
+                self._client_cleanup._private_sync_interactions = BackgroundInteractions(
+                    interactions, self, self.recovery)
+            return super()._stream(*args, **{**kwargs, "use_interactions_api": True, "store": True,
+                                             "max_output_tokens": self.streamed_output_tokens})
+
+    return LongAnswerChatGoogle
+
+
+@functools.lru_cache(maxsize=1)
 def _probing_transport():
     import httpx  # what google-genai runs on
 
@@ -424,18 +450,42 @@ def _probing_transport():
     return ProbingTransport
 
 
+def _offered_long_output(model_id: str) -> Optional[int]:
+    from app.registry import MODEL_REGISTRY
+
+    return MODEL_REGISTRY.get(model_id, {}).get("long_output")
+
+
+# Asked to think this hard, a Gemini model with a `long_output` (registry)
+# answers in the background. Without, it answers from generateContent, whose
+# first word comes two to four seconds sooner and whose text arrives in small
+# pieces, not about one a second.
+BACKGROUND_EFFORTS = ("medium", "high", "xhigh")
+
+
 class GoogleProvider:
-    def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE):
+    """Gemini models. An answer worth a long think is written in the
+    background at Google (llm/gemini_background.py), so it can neither run
+    out of room before its first word nor be lost with the connection."""
+
+    def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE,
+                 recovery: Recovery = DEFAULT_RECOVERY,
+                 long_output: Callable[[str], Optional[int]] = _offered_long_output):
         self.timeout = timeout
         self.keep_alive = keep_alive
+        self.recovery = recovery
+        self.long_output = long_output
 
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
         # A deadline for the whole call (google-genai also sends it to the
         # server as X-Server-Timeout).
         probes = {} if _behind_proxy() else {
             "client_args": {"transport": _probing_transport()(self.keep_alive.socket_options())}}
-        return _chat_google()(model=model_id, timeout=self.timeout.read, **probes, **_key("google_api_key", api_key),
-                              **_effort(effort))
+        made = _chat_google()
+        if effort in BACKGROUND_EFFORTS and (limit := self.long_output(model_id)):
+            made = functools.partial(_long_chat_google(), streamed_output_tokens=limit, recovery=self.recovery)
+        return made(model=model_id, timeout=self.timeout.read, **probes, **_key("google_api_key", api_key),
+                    **_effort(effort))
 
     def with_web_search(self, llm: Any) -> Runnable:
         return llm.bind_tools([{"google_search": {}}])
