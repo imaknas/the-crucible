@@ -42,6 +42,7 @@ from app.services.runs import (
     seeded_message_count,
     thread_config,
 )
+from app.services.message_format import incomplete_warning
 from app.services.metrics import message_metrics, snapshot_day, turn_total, usage_summary, utc_day
 from app.utils.helpers import extract_text
 
@@ -874,12 +875,13 @@ async def _stream_round(
                         end = event
             # The stored reply, which exists even for a model that doesn't stream.
             reply = (end or {}).get("content") or buffer
+            left_out = incomplete_warning({**(end or {}), "model": model_id})
             await queue.put({
                 "type": "stream_end", "model": model_id, "session_id": session_id, "round": round_num,
                 "checkpoint_id": (end or {}).get("checkpoint_id", ""), "content": reply,
                 # What degraded the reply without failing it (a summary that
-                # failed, a reasoning effort the model doesn't take).
-                "notices": list((end or {}).get("notices") or []),
+                # failed, a reasoning effort the model doesn't take), or cut it off.
+                "notices": [*((end or {}).get("notices") or []), *([left_out] if left_out else [])],
                 # Time, tokens and cost of the reply and the calls made for it.
                 "metrics": (end or {}).get("metrics"),
             })
@@ -1360,6 +1362,8 @@ async def _stream_synthesis(
                     checkpoint_id = event["checkpoint_id"]
                     buffer = event["content"] or buffer
                     metrics = event.get("metrics")
+                    if event.get("incomplete"):
+                        error = event["incomplete"]["message"]
     except TimeoutError:
         error = f"The synthesis timed out after {model_timeout(context)}s; what arrived is incomplete."
     except Exception as e:

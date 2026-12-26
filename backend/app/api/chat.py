@@ -364,6 +364,7 @@ async def run_model(run: LiveRun, graph_app, thread_id: str, frame: dict, contex
                     "metrics": event["metrics"],
                     "angle": event.get("angle"),
                     "effort": event.get("effort"),
+                    "incomplete": event.get("incomplete"),
                 })
                 if new_thread and not turn.named:
                     turn.named = True

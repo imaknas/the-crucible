@@ -21,7 +21,7 @@ import {
   vscDarkPlus,
   vs,
 } from "react-syntax-highlighter/dist/esm/styles/prism";
-import { Message, type SynthesisLegendEntry } from "@/lib/types";
+import { Message, type ReplyIncomplete, type SynthesisLegendEntry } from "@/lib/types";
 import { ReplyMetricsLine } from "./ReplyMetrics";
 import { ReplyContextNote } from "./ContextNotes";
 import { FAMILY_COLORS, NEUTRAL_COLOR, modelFamilyColor, modelPalette, type ModelPalette } from "@/lib/colors";
@@ -581,6 +581,7 @@ export const MessageBubble = React.memo(
             <SynthesisLegend legend={msg.synthesis_legend} hidden={hideLegend} />
           )}
           <MessageBody msg={msg} isDark={isDark} />
+          {!isUser && !msg.streaming && msg.incomplete && <IncompleteNote incomplete={msg.incomplete} />}
           {!isUser && !msg.streaming && msg.metrics && (
             <Box sx={{ mt: 1.5 }}>
               <ReplyMetricsLine metrics={msg.metrics} effort={msg.effort} />
@@ -609,6 +610,19 @@ export function SynthesisLegend({ legend, hidden }: { legend: SynthesisLegendEnt
       {hidden
         ? `Read without names, as ${legend.map((e) => e.label).join(", ")}. Who wrote each shows once you vote.`
         : `Read without names: ${legend.map((e) => `${e.label} is ${e.model_name}`).join(" · ")}`}
+    </Typography>
+  );
+}
+
+/** What a finished reply left out: its end, or everything. */
+export function IncompleteNote({ incomplete }: { incomplete: ReplyIncomplete }) {
+  return (
+    <Typography
+      variant="caption"
+      data-testid="reply-incomplete"
+      sx={{ display: "block", my: 1, color: "warning.main", fontWeight: 600 }}
+    >
+      {incomplete.message}
     </Typography>
   );
 }

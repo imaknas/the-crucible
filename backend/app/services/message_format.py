@@ -6,7 +6,10 @@ asks these two functions; each used to carry its own copy, and they drifted
 (only one of three extracted native search citations).
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
+
+from app.registry import display_name
+from app.utils.helpers import extract_text
 
 
 def message_model(msg: Any) -> Optional[str]:
@@ -109,6 +112,51 @@ def reply_effort(message) -> Optional[dict]:
     kwargs = getattr(message, "additional_kwargs", None) or {}
     value = kwargs.get(EFFORT_KEY)
     return value if isinstance(value, dict) and value.get("level") else None
+
+
+# How providers say a reply ended early (finish_reason, stop_reason or the
+# Responses API's incomplete_details), lower-cased: it reached the most it may
+# write in one answer, reasoning included, or the provider withheld the rest.
+_OUTPUT_LIMIT = {"max_tokens", "max_output_tokens", "length", "model_context_window_exceeded"}
+_WITHHELD = {"safety", "recitation", "blocklist", "prohibited_content", "spii", "content_filter", "refusal"}
+
+
+def _ended_early(message) -> str:
+    meta = getattr(message, "response_metadata", None) or {}
+    details = meta.get("incomplete_details")
+    reasons = (meta.get("finish_reason"), meta.get("stop_reason"),
+               details.get("reason") if isinstance(details, dict) else None)
+    return next((r.lower() for r in reasons if isinstance(r, str) and r.lower() in _OUTPUT_LIMIT | _WITHHELD), "")
+
+
+def reply_incomplete(message) -> Optional[Dict[str, str]]:
+    """What a finished call left out of its reply, or None for a whole one:
+    {"kind": "cut_off" (text without its end) | "no_answer" (no text at
+    all), "message": a sentence saying so}. Read from what the provider said
+    on the message, so replies stored before this was shown say it too. The
+    message never names the model: the web UI shows it on blind cards."""
+    if getattr(message, "type", None) != "ai":
+        return None
+    reason = _ended_early(message)
+    if extract_text(message.content).strip():
+        if not reason:
+            return None
+        why = "it reached its output limit" if reason in _OUTPUT_LIMIT else f"the provider withheld the rest ({reason})"
+        return {"kind": "cut_off", "message": f"Cut off: {why}, so the end is missing."}
+    if reason in _OUTPUT_LIMIT:
+        why = ("it used its whole output limit before writing any text, which reasoning counts toward. "
+               "A lower reasoning effort leaves more room.")
+    elif reason:
+        why = f"the provider withheld it ({reason})."
+    else:
+        why = "the model returned no text."
+    return {"kind": "no_answer", "message": f"No answer: {why}"}
+
+
+def incomplete_warning(event: Mapping[str, Any]) -> Optional[str]:
+    """What an answer or synthesis event lacks, naming its model, or None."""
+    incomplete = event.get("incomplete")
+    return f"{display_name(event['model'])}: {incomplete['message']}" if incomplete else None
 
 
 def reply_context(message) -> Optional[dict]:

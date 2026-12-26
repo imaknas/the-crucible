@@ -112,7 +112,7 @@ async def save_case(graph_app, thread_id: str, turn: str, *, title: Optional[str
         answer = await arena.answer_at(graph_app, thread_id, a["checkpoint_id"])
         saved_answers.append({"model": a["model"], "content": answer["content"], "metrics": answer["metrics"],
                               "checkpoint_id": a["checkpoint_id"], "angle": answer.get("angle"),
-                              "effort": answer.get("effort")})
+                              "effort": answer.get("effort"), "incomplete": answer.get("incomplete")})
 
     vote = await asyncio.to_thread(db.get_answer_vote, thread_id, turn_data["turn_id"])
     data = {
@@ -338,7 +338,7 @@ async def replay_case(graph_app, case_id: str, models: Optional[Sequence[str]] =
         is_deliberation=settings["is_deliberation"], angles=plan["angles"],
     ))
     results = [{"model": m, **{k: result["answers"][m].get(k) for k in ("content", "checkpoint_id", "error", "metrics",
-                                                                      "angle", "effort")}}
+                                                                      "angle", "effort", "incomplete")}}
                for m in plan["models"]]
     replay = await asyncio.to_thread(db.save_case_replay, f"replay-{uuid.uuid4().hex[:10]}", case_id, thread_id,
                                      plan["models"], results)

@@ -23,7 +23,7 @@ from app.llm.providers import unstreamed
 from app.services.chat import check_message, node_checkpoint, stream_turn, thread_state_map
 from app.services.graph import workflow
 from app.llm.effort import timeout_factor
-from app.services.message_format import reply_angle, reply_effort
+from app.services.message_format import reply_angle, reply_effort, reply_incomplete
 from app.services.metrics import call_entry, message_metrics, snapshot_day, usage_summary, utc_day
 from app.services.context import DEFAULT_CONTEXT, ContextSettings
 from app.services.documents import check_documents
@@ -848,9 +848,9 @@ async def collect(events: AsyncGenerator[Dict[str, Any], None]) -> Dict[str, Any
             result["parent_checkpoint_id"] = event["parent_checkpoint_id"]
             result["warnings"] = event.get("warnings") or []
         elif event["type"] == "end":
-            result["answers"][event["model"]] = {k: event.get(k) for k in ("content", "checkpoint_id", "error", "metrics", "angle", "effort", "notices")}
+            result["answers"][event["model"]] = {k: event.get(k) for k in ("content", "checkpoint_id", "error", "metrics", "angle", "effort", "incomplete", "notices")}
         elif event["type"] == "synthesis":
-            result["synthesis"] = {k: event.get(k) for k in ("model", "content", "checkpoint_id", "error", "metrics", "legend")}
+            result["synthesis"] = {k: event.get(k) for k in ("model", "content", "checkpoint_id", "error", "metrics", "incomplete", "legend")}
     return result
 
 
@@ -894,6 +894,7 @@ async def latest_branch_answers(graph_app, thread_id: str) -> List[Dict[str, Any
             "metrics": message_metrics(last_ai, day=snapshot_day(s)),
             "angle": reply_angle(last_ai),
             "effort": reply_effort(last_ai),
+            "incomplete": reply_incomplete(last_ai),
         })
     return answers
 
@@ -901,7 +902,7 @@ async def latest_branch_answers(graph_app, thread_id: str) -> List[Dict[str, Any
 async def answer_at(graph_app, thread_id: str, checkpoint_id: str) -> Dict[str, Any]:
     """The reply a checkpoint ends on and the question it answered:
     {model, content, checkpoint_id, question, metrics, angle, effort,
-    turn_id, author (what the turn's answers review was written by, when
+    incomplete, turn_id, author (what the turn's answers review was written by, when
     the caller said)}. Raises ValueError if there is none."""
     state = await graph_app.aget_state(thread_config(thread_id, checkpoint_id))
     messages = (state.values or {}).get("messages", []) if state else []
@@ -917,6 +918,7 @@ async def answer_at(graph_app, thread_id: str, checkpoint_id: str) -> Dict[str, 
         "metrics": message_metrics(last, day=snapshot_day(state)),
         "angle": reply_angle(last),
         "effort": reply_effort(last),
+        "incomplete": reply_incomplete(last),
         "turn_id": (state.metadata or {}).get(TURN_ID_KEY),
         "author": (state.metadata or {}).get(AUTHOR_KEY),
     }
@@ -987,10 +989,16 @@ def _question_line(answers: Sequence[Mapping[str, Any]]) -> Tuple[str, bool]:
     return "(several questions: each answer is shown with the one it answered)", True
 
 
+_LEFT_OUT = {"cut_off": "cut off before its end", "no_answer": "its author gave no answer"}
+
+
 def _with_context(labels: Sequence[str], answers: Sequence[Mapping[str, Any]], several: bool) -> List[str]:
     # An answer written from an angle the person gave says so, so the
     # synthesizer (an issue list above all) can say which angle saw what.
     labels = [f"{label} (asked to answer from this angle: {a['angle']})" if a.get("angle") else label
+              for label, a in zip(labels, answers)]
+    # Nor is one that stops mid-sentence read as all its author had to say.
+    labels = [f"{label} ({_LEFT_OUT[a['incomplete']['kind']]})" if a.get("incomplete") else label
               for label, a in zip(labels, answers)]
     if several:
         labels = [f"{label}, answering: {a.get('question') or '(no question)'}" for label, a in zip(labels, answers)]
@@ -1247,7 +1255,8 @@ async def synthesize_thread(
            "warnings": panel_warnings(answering, answering, synthesizer, author)}
     for a in answers:
         yield {"type": "end", "model": a["model"], "content": a["content"], "checkpoint_id": a["checkpoint_id"],
-               "error": None, "metrics": a.get("metrics"), "angle": a.get("angle"), "effort": a.get("effort")}
+               "error": None, "metrics": a.get("metrics"), "angle": a.get("angle"), "effort": a.get("effort"),
+               "incomplete": a.get("incomplete")}
     ask = synthesis_ask([{**a, "question": a.get("question") or asked} for a in answers], mode,
                         keep=keep, question=question, turn_models=await turn_models_of(graph_app, thread_id, answers))
     async for event in _synthesize(graph_app, thread_id, parent, synthesizer, ask, toggles, context):

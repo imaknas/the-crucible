@@ -1,4 +1,4 @@
-import type { Message, ReplyEffort, TreeEdge, TreeNode } from "@/lib/types";
+import type { Message, ReplyEffort, ReplyIncomplete, TreeEdge, TreeNode } from "@/lib/types";
 import type { ReplyMetrics } from "@/lib/metrics";
 import type { ReplyContext } from "@/lib/context";
 import { cardExcerpt, isSynthesisNode, orderSiblings, turnSiblings } from "@/lib/arenaCompare";
@@ -33,6 +33,8 @@ export interface LiveReply {
   angle?: string | null;
   /** The reasoning effort it answered at, from stream_end. */
   effort?: ReplyEffort | null;
+  /** What the reply left out, from stream_end. */
+  incomplete?: ReplyIncomplete | null;
 }
 
 /** The multi-model turn streaming (or just streamed) in this tab. */
@@ -133,6 +135,8 @@ export interface TurnCard {
   angle?: string | null;
   /** The reasoning effort it answered at; null at the model's default. */
   effort?: ReplyEffort | null;
+  /** What the reply left out; null for a whole one. */
+  incomplete?: ReplyIncomplete | null;
 }
 
 export type TranscriptItem =
@@ -177,6 +181,7 @@ function liveCard(r: LiveReply): TurnCard {
     context: null,
     angle: r.angle ?? null,
     effort: r.effort ?? null,
+    incomplete: r.incomplete ?? null,
   };
 }
 
@@ -252,6 +257,7 @@ export function buildTranscript({ messages, nodes, edges, selected, replyTexts, 
               context: node.metadata?.context ?? null,
               angle: node.metadata?.angle ?? null,
               effort: node.metadata?.effort ?? null,
+              incomplete: node.metadata?.incomplete ?? null,
             };
           }),
           live: false,
@@ -295,6 +301,7 @@ export function buildTranscript({ messages, nodes, edges, selected, replyTexts, 
         context: (own ? msg.context : null) ?? node.metadata?.context ?? null,
         angle: (own ? msg.angle : null) ?? node.metadata?.angle ?? liveReply?.angle ?? null,
         effort: (own ? msg.effort : null) ?? liveReply?.effort ?? node.metadata?.effort ?? null,
+        incomplete: (own ? msg.incomplete : null) ?? liveReply?.incomplete ?? node.metadata?.incomplete ?? null,
       };
     });
     // A model that failed this turn has no node; its card stays, saying so.

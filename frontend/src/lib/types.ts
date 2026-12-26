@@ -55,6 +55,15 @@ export interface SubtreeSummary {
   nodes: number | null;
 }
 
+/**
+ * What a finished reply left out (the backend's message_format.reply_incomplete):
+ * "cut_off" ends mid-text, "no_answer" has none. The message names no model.
+ */
+export interface ReplyIncomplete {
+  kind: "cut_off" | "no_answer";
+  message: string;
+}
+
 export interface Message {
   /** Stable client-side key: the tree node id once the server has one, so a refresh doesn't remount it. */
   id: string;
@@ -93,6 +102,8 @@ export interface Message {
   angle?: string | null;
   /** The reasoning effort it answered at (lib/effort); null at the model's default. */
   effort?: ReplyEffort | null;
+  /** Set when the reply lacks its end, or any text; null for a whole one. */
+  incomplete?: ReplyIncomplete | null;
 }
 
 /** One model's failed turn, shown inline with a Retry instead of a modal. */
@@ -158,6 +169,8 @@ export interface TreeNode {
     angle?: string | null;
     /** The reasoning effort it answered at (lib/effort); null at the model's default. */
     effort?: ReplyEffort | null;
+    /** Set when the reply lacks its end, or any text; null for a whole one. */
+    incomplete?: ReplyIncomplete | null;
     /** The person's notes on the node (PATCH /history/{thread}/nodes/{node}). */
     name?: string | null;
     bookmarked?: boolean;

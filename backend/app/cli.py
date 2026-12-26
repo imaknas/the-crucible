@@ -505,8 +505,8 @@ async def _run_turn(prompt, models, thread_id, synthesizer, toggles, as_json, co
                 elif kind == "end":
                     result["answers"][event["model"]] = {
                         k: event.get(k)
-                        for k in ("content", "checkpoint_id", "error", "metrics", "angle", "effort", "attached_documents", "retrieved",
-                                  "notices")
+                        for k in ("content", "checkpoint_id", "error", "metrics", "angle", "effort", "incomplete",
+                                  "attached_documents", "retrieved", "notices")
                     }
                     if display:
                         if event["error"]:
@@ -517,7 +517,7 @@ async def _run_turn(prompt, models, thread_id, synthesizer, toggles, as_json, co
                     display = None
                     print_info(f"Synthesizing with {escape(event['model'])}…")
                 elif kind == "synthesis":
-                    result["synthesis"] = {k: event.get(k) for k in ("model", "content", "checkpoint_id", "error", "metrics", "legend")}
+                    result["synthesis"] = {k: event.get(k) for k in ("model", "content", "checkpoint_id", "error", "metrics", "incomplete", "legend")}
                     if not as_json:
                         if event["error"]:
                             print_error(f"Synthesis failed: {event['error']}")
@@ -525,6 +525,8 @@ async def _run_turn(prompt, models, thread_id, synthesizer, toggles, as_json, co
                             render_synthesis(event["content"], event["model"])
                             print_legend(event.get("legend"))
                             print_metrics(event.get("metrics"))
+                            if event.get("incomplete"):
+                                print_error(event["incomplete"]["message"])
         finally:
             if display:
                 display.stop()
@@ -536,8 +538,8 @@ async def _run_turn(prompt, models, thread_id, synthesizer, toggles, as_json, co
         for event in await late.settle():
             result["answers"][event["model"]] = {
                 k: event.get(k)
-                for k in ("content", "checkpoint_id", "error", "metrics", "angle", "effort", "attached_documents",
-                          "retrieved", "notices")
+                for k in ("content", "checkpoint_id", "error", "metrics", "angle", "effort", "incomplete",
+                          "attached_documents", "retrieved", "notices")
             }
             if not as_json:
                 if event["error"]:
@@ -564,6 +566,8 @@ async def _run_turn(prompt, models, thread_id, synthesizer, toggles, as_json, co
                 print_info(f"  from your documents: {escape(', '.join(answer['retrieved']))}")
             for notice in answer.get("notices") or []:
                 print_error(f"{model}: {notice}")
+            if answer.get("incomplete"):
+                print_error(f"{model}: {answer['incomplete']['message']}")
         if len(result["answers"]) > 1:
             print_metrics(turn_total(a.get("metrics") for a in result["answers"].values()), label="turn")
         if result.get("synthesis_skipped"):
@@ -1194,12 +1198,12 @@ async def _run_synthesize_thread(thread_id, judge, as_json, context, answers=Non
                 if not as_json:
                     print_warnings(result["warnings"])
             elif event["type"] == "end":
-                result["answers"].append({k: event.get(k) for k in ("model", "content", "checkpoint_id", "metrics")})
+                result["answers"].append({k: event.get(k) for k in ("model", "content", "checkpoint_id", "metrics", "incomplete")})
             elif event["type"] == "synthesis_start" and not as_json:
                 print_info(f"Synthesizing {len(result['answers'])} answers "
                            f"({escape(', '.join(a['model'] for a in result['answers']))}) with {escape(event['model'])}…")
             elif event["type"] == "synthesis":
-                result["synthesis"] = {k: event.get(k) for k in ("model", "content", "checkpoint_id", "error", "metrics", "legend")}
+                result["synthesis"] = {k: event.get(k) for k in ("model", "content", "checkpoint_id", "error", "metrics", "incomplete", "legend")}
                 if not as_json:
                     if event["error"]:
                         print_error(f"Synthesis failed: {event['error']}")
@@ -1207,6 +1211,8 @@ async def _run_synthesize_thread(thread_id, judge, as_json, context, answers=Non
                         render_synthesis(event["content"], event["model"])
                         print_legend(event.get("legend"))
                         print_metrics(event.get("metrics"))
+                        if event.get("incomplete"):
+                            print_error(event["incomplete"]["message"])
                         print_success(f"Saved at {event['checkpoint_id']} (under {result['parent_checkpoint_id']})")
     return result
 

@@ -222,6 +222,27 @@ describe("buildTranscript", () => {
     expect(old[1].cards.map((c) => c.metrics)).toEqual([null, null]);
   });
 
+  it("says what a card's answer left out: live from stream_end, else the path's, else the tree node's", () => {
+    const cut = (message: string) => ({ kind: "cut_off" as const, message });
+    const live = updateLiveReply(startLiveTurn(["a", "b", "c"], "k"), "c", { turn_id: "t1", checkpoint_id: "c1", streaming: false, incomplete: cut("live") });
+    const items = buildTranscript({
+      messages: [q, { ...reply("a1", "a", "t1"), incomplete: cut("path") }],
+      nodes: [
+        node("a1", "a", "t1"),
+        node("b1", "b", "t1", { metadata: { role: "ai", active_peer: "b", turn_id: "t1", incomplete: cut("node") } }),
+        node("c1", "c", "t1"),
+        node("d1", "d", "t1"),
+      ],
+      edges: [],
+      selected: ["a", "b", "c", "d"],
+      replyTexts: {},
+      live,
+    });
+    const turn = items[1];
+    if (turn.kind !== "turn") throw new Error();
+    expect(turn.cards.map((c) => c.incomplete?.message ?? null)).toEqual(["path", "node", "live", null]);
+  });
+
   it("does not draw the latest turn under another branch the person opened", () => {
     const live = updateLiveReply(startLiveTurn(["a", "b"], "k"), "a", { turn_id: "t9", checkpoint_id: "z", streaming: false });
     const items = buildTranscript({ messages: [q, reply("a0", "a", "t0")], nodes, edges: [], selected: ["a"], replyTexts: {}, live });

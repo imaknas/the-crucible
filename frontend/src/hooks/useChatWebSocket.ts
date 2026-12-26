@@ -445,6 +445,7 @@ export function useChatWebSocket({
                     metrics: data.metrics ?? null,
                     angle: data.angle ?? null,
                     effort: data.effort ?? null,
+                    incomplete: data.incomplete ?? null,
                   }
                 : m,
             ),
@@ -461,6 +462,7 @@ export function useChatWebSocket({
                   metrics: data.metrics ?? null,
                   angle: data.angle ?? null,
                   effort: data.effort ?? null,
+                  incomplete: data.incomplete ?? null,
                 }),
             );
           delete streamBufferRef.current[data.model];

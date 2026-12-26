@@ -64,6 +64,40 @@ const props = {
   onContinueReply: jest.fn(),
 };
 
+describe("incomplete answers", () => {
+  it("says on the card that an answer has no end, or none at all", () => {
+    render(
+      <TurnCards
+        {...props}
+        cards={[
+          card("a"),
+          card("b", { incomplete: { kind: "cut_off", message: "Cut off: no end." } }),
+          card("c", { text: "", incomplete: { kind: "no_answer", message: "No answer: all reasoning." } }),
+        ]}
+      />,
+    );
+    const note = (name: string) =>
+      within(screen.getByRole("article", { name: `Model ${name}'s answer` })).queryByTestId("reply-incomplete");
+    expect(note("A")).toBeNull();
+    expect(note("B")).toHaveTextContent("Cut off: no end.");
+    expect(note("C")).toHaveTextContent("No answer: all reasoning.");
+  });
+
+  it("says it under a lone reply's bubble too", () => {
+    render(
+      <MessageBubble
+        msg={{ id: "r", role: "assistant", content: "Half", model: "a", incomplete: { kind: "cut_off", message: "Cut off: no end." } }}
+        index={0}
+        isUser={false}
+        onMount={jest.fn()}
+        isDark={false}
+        modelLabel={(id: string) => id}
+      />,
+    );
+    expect(screen.getByTestId("reply-incomplete")).toHaveTextContent("Cut off: no end.");
+  });
+});
+
 describe("compare card metrics", () => {
   it("shows what each answer took and the turn's total", () => {
     render(

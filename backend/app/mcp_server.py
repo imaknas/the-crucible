@@ -49,6 +49,7 @@ from app.services import debate as debate_svc
 from app.services import history
 from app.services import threads as threads_svc
 from app.services.context import ContextSettings
+from app.services.message_format import incomplete_warning
 from app.services.uploads import read_documents
 from app.utils.helpers import extract_text
 
@@ -191,7 +192,14 @@ def _answer(event: Dict[str, Any]) -> Dict[str, Any]:
         # The reasoning effort it answered at ({choice, level}); None at the
         # model's default (invoke_arena's `reasoning_effort`).
         "effort": event.get("effort"),
+        # {kind: cut_off | no_answer, message}; None for a whole answer.
+        "incomplete": event.get("incomplete"),
     }
+
+
+def _warn_incomplete(result: Dict[str, Any], event: Dict[str, Any]) -> None:
+    if warning := incomplete_warning(event):
+        result["warnings"].append(warning)
 
 
 async def _require_thread(thread_id: str) -> None:
@@ -289,7 +297,11 @@ async def invoke_arena(
     thread, where its reply will land.
     `warnings` say what weakens the answers as independent evidence: default
     models left out for want of a key, every answer from one provider, a
-    synthesizer that also answered.
+    synthesizer that also answered; and which answers are incomplete. An
+    answer's `incomplete` is null for a whole one, else {kind, message}:
+    "cut_off" (it reached its output limit, so the end is missing) or
+    "no_answer" (it spent the limit reasoning and wrote nothing, with no
+    error). Both are billed; a lower reasoning_effort leaves more room.
 
     The synthesizer reads the answers as "Answer A", "Answer B", … , never
     by model, and its text refers to them so; `legend` is [{label, model,
@@ -376,7 +388,7 @@ async def invoke_arena(
             ):
                 if event["type"] == "start":
                     result["new_thread"], result["turn_id"] = event["new_thread"], event["turn_id"]
-                    result["warnings"] = event.get("warnings") or []
+                    result["warnings"] = list(event.get("warnings") or [])
                     parents = event["parents"]
                 elif event["type"] == "end":
                     if event.get("still_answering"):
@@ -385,24 +397,27 @@ async def invoke_arena(
                         **_answer(event), "parent_checkpoint_id": parents.get(event["model"]),
                         **{k: event.get(k) or [] for k in ("attached_documents", "retrieved", "notices")},
                     })
+                    _warn_incomplete(result, event)
                 elif event["type"] == "synthesis":
                     result["synthesis"] = _synthesis(event)
+                    _warn_incomplete(result, event)
     except ValueError as e:
         raise _tool_error(e)
 
     answered = [a for a in result["answers"] if not a["error"] and a["content"]]
     if result["answers"] and not answered:
         # A new thread nothing was written to is removed; one a model is
-        # still answering into is kept, or its reply (and its cost) would
-        # land in a thread nobody can find.
-        removed = result["new_thread"] and not still_answering
+        # still answering into, or wrote an empty reply to, is kept, with
+        # what the reply cost.
+        written = any(a["checkpoint_id"] for a in result["answers"])
+        removed = result["new_thread"] and not still_answering and not written
         if removed:
             await asyncio.to_thread(db.delete_thread_data, thread_id)
         elif result["new_thread"]:
             from app.services.chat import name_new_thread
 
             await name_new_thread(thread_id, prompt, kind="deliberation" if deliberation else None)
-        errors = "; ".join(f"{a['model']}: {a['error']}" for a in result["answers"])
+        errors = "; ".join(f"{a['model']}: {a['error'] or (a['incomplete'] or {}).get('message')}" for a in result["answers"])
         raise ToolError(f"Every model failed{'' if removed else f' (thread {thread_id})'}: {errors}")
     if chosen_synth and len(answered) < 2:
         result["synthesis_skipped"] = f"only {len(answered)} model(s) answered; a synthesis needs two"
@@ -470,11 +485,13 @@ async def synthesize_answers(
             ):
                 if event["type"] == "start":
                     result["parent_checkpoint_id"] = event["parent_checkpoint_id"]
-                    result["warnings"] = event.get("warnings") or []
+                    result["warnings"] = list(event.get("warnings") or [])
                 elif event["type"] == "end":
                     result["answers"].append(_answer(event))
+                    _warn_incomplete(result, event)
                 elif event["type"] == "synthesis":
                     result["synthesis"] = _synthesis(event)
+                    _warn_incomplete(result, event)
     except ValueError as e:
         raise _tool_error(e)
     if not result["synthesis"] or result["synthesis"]["error"]:
