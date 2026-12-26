@@ -2218,6 +2218,9 @@ def models(
     console.print(table)
     console.print("[dim]Tier: how each provider ranks its own models on its models page (top, high, mid, fast); "
                   "★ the reviewer to suggest from each provider.[/dim]")
+    for m in rows:
+        if m.get("note"):
+            console.print(f"{m['name']}: {m['note']}", style="dim", markup=False)
 
 
 @app.command()

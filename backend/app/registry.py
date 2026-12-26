@@ -281,6 +281,9 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "id": "gemini-4-carbon",
         "name": "Gemini 4 Carbon",
         "desc": "Flagship",
+        "note": "Prefer medium effort, its provider's default. At high it can spend its whole output limit "
+        "(65,536 tokens) reasoning: 7 of 40 long answers here were cut off or empty, and billed; "
+        "at medium none of 9 (counted 2026-12-26).",
         "limit": 800_000,
         "native_search": True,
     },

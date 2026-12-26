@@ -95,10 +95,15 @@ def _caching_chat_anthropic():
     from langchain_anthropic import ChatAnthropic
 
     class CachingChatAnthropic(ChatAnthropic):
-        """ChatAnthropic that marks every request's reusable prefix for caching."""
+        """ChatAnthropic that marks every request's reusable prefix for
+        caching, and may ask for a longer output when it streams."""
+
+        streamed_max_tokens: Optional[int] = None
 
         def _get_request_payload(self, input_, *, stop=None, **kwargs):
             payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+            if self.streamed_max_tokens and _streamed(payload):
+                payload["max_tokens"] = self.streamed_max_tokens
             mark_cache_breakpoint(payload.get("messages") or [])
             return payload
 
@@ -305,9 +310,11 @@ class OpenAIProvider:
 # it has no profile of. That counts thinking and server-tool turns too: a
 # Fable 5.2 review at high effort with web search spent it all on searching
 # and thinking and stopped (max_tokens) before writing a word, at $0.50.
-# The model's own output limit from the catalog, but no more than the
-# Anthropic SDK lets a non-streamed call ask for (helpers call without
-# streaming; above about 21,333 tokens it refuses).
+# So a streamed call, which every answer is, asks for the model's own output
+# limit from the catalog. A call that doesn't stream (the helpers) asks for no
+# more than the Anthropic SDK lets it (above about 21,333 tokens it refuses).
+# Answers had that cap too until 2026-12-26: at high effort 14 of 26 Sonnet
+# answers stopped at 20,000 tokens, 11 of them before writing a word.
 ANTHROPIC_MAX_TOKENS = 20_000
 
 
@@ -325,16 +332,16 @@ class AnthropicProvider:
             return load_catalog().get(model_id)
         return self._catalog().get(model_id)
 
-    def max_tokens(self, model_id: str) -> Optional[int]:
+    def output_limit(self, model_id: str) -> Optional[int]:
         entry = self._entry(model_id)
-        limit = getattr(entry, "output_limit", None) if entry else None
-        return min(limit, ANTHROPIC_MAX_TOKENS) if limit else None
+        return getattr(entry, "output_limit", None) if entry else None
 
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
-        limit = self.max_tokens(model_id)
+        limit = self.output_limit(model_id)
+        limits = {"max_tokens": min(limit, ANTHROPIC_MAX_TOKENS), "streamed_max_tokens": limit} if limit else {}
         # LangChain takes one number here (connect, read and write alike).
         return _caching_chat_anthropic()(model=model_id, timeout=self.timeout.read, **_key("api_key", api_key),
-                                         **_effort(effort), **({"max_tokens": limit} if limit else {}))
+                                         **_effort(effort), **limits)
 
     def with_web_search(self, llm: Any) -> Runnable:
         # Models without code execution (e.g. Haiku 4.5) reject the dynamic-

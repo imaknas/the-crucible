@@ -233,7 +233,8 @@ def list_models(include_legacy: bool = False) -> Dict[str, Any]:
     """The model ids the other tools take: {models: [{id, name, family,
     legacy, key_available, native_search, context_window, price_per_mtok:
     {input, output, cached_input} | null, reasoning_efforts, tier,
-    positioning, recommended_reviewer}]}. Only models with
+    positioning, recommended_reviewer, note}]}. `note`, when set, is what
+    using the model here showed (read it before choosing an effort). Only models with
     key_available=true can be called; native_search says which can use
     use_web_search; prices are USD per million tokens today. Never assume a
     model is cheap from its name.

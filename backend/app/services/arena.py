@@ -317,7 +317,8 @@ def list_models(day: Optional[str] = None) -> List[Dict[str, Any]]:
     ``positioning``: the provider's words, page and date checked, from its
     model overview page, catalog/positioning.py; None where the page says
     nothing) and whether it is the reviewer to suggest from its family
-    (registry.REVIEWER_MODELS)."""
+    (registry.REVIEWER_MODELS), and a ``note`` on using it learned here
+    (registry; None for most)."""
     import datetime
 
     from app.catalog import PriceBook, load_catalog, load_positioning, load_prices
@@ -349,6 +350,7 @@ def list_models(day: Optional[str] = None) -> List[Dict[str, Any]]:
             "tier": positioning[model_id].tier if model_id in positioning else None,
             "positioning": placed(model_id),
             "recommended_reviewer": model_id in reviewers,
+            "note": cfg.get("note"),
         }
         for model_id, cfg in MODEL_REGISTRY.items()
     ]
