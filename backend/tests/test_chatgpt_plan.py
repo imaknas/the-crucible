@@ -126,7 +126,7 @@ def _account(openai, **record):
     account = PlanAccount(current_storage().plan_path, issuer=openai.url, api=f"{openai.url}/v1")
     with account.change() as stored:
         stored.update({"client_id": "oaiapp_1", "host_id": "urn:uuid:h", "subject": "person", "access_token": "access-0",
-                       "refresh_token": "refresh-0", "expires_at": time.time() + 3600, "models": [MODEL], **record})
+                       "refresh_token": "refresh-0", "expires_at": time.time() + 3600, "models": [MODEL], "on": True, **record})
     return account
 
 
@@ -181,8 +181,23 @@ def test_a_model_the_plan_does_not_offer_uses_the_api_key(openai):
     assert not paid_by_plan(reply) and plan_refusal(reply) is None
 
 
-def test_without_a_sign_in_nothing_changes():
+def test_only_a_sign_in_that_was_turned_on_is_used(openai):
     assert current_plan() is None
+    account = _signed_out(openai)
+    _sign_in(account, client_id="c")
+    assert current_plan() is None and account.status()["state"] == "off"
+    assert CliRunner().invoke(cli_app, ["chatgpt", "on"]).exit_code == 0
+    assert current_plan().path == account.path
+    _sign_in(account)  # again, as after a sign-in that ended: still on
+    assert current_plan() is not None
+    assert CliRunner().invoke(cli_app, ["chatgpt", "off"]).exit_code == 0
+    assert current_plan() is None
+
+
+def test_status_names_the_models_that_stay_on_the_api_key(account):
+    status = json.loads(CliRunner().invoke(cli_app, ["chatgpt", "status", "--format", "json"]).stdout)
+    assert status["models"] == [MODEL]
+    assert "gpt-6.3-astra" in status["not_on_plan"] and MODEL not in status["not_on_plan"]
 
 
 # ── When the plan doesn't write it ───────────────────────────────────
@@ -209,14 +224,16 @@ def test_at_the_usage_limit_the_api_key_answers_and_says_so(openai, account, how
     assert account.status()["state"] == "paused"
 
 
-@pytest.mark.parametrize("refusal", [
-    (400, {"error": {"code": "subscription_sharing_unsupported_capability", "param": "tools", "message": "no"}}),
-    (403, {"detail": "not here"}), (503, {"detail": "later"})])
-def test_any_other_refusal_is_passed_on_in_the_reason_without_a_pause(openai, account, refusal):
-    openai.refuses = refusal
+@pytest.mark.parametrize("status, body, named", [
+    (400, {"error": {"code": "subscription_sharing_unsupported_capability", "message": "org-secret"}},
+     "subscription_sharing_unsupported_capability"),
+    (403, {"detail": "org-secret"}, "HTTP 403"), (503, {"detail": "later"}, "HTTP 503")])
+def test_any_other_refusal_is_named_in_the_reason_without_a_pause(openai, account, status, body, named):
+    openai.refuses = (status, body)
     reply = _streamed(_model(account), [HumanMessage("Why?")])
     assert openai.payers() == ["plan", "api key"]
-    assert str(refusal[0]) in plan_refusal(reply)
+    assert named in plan_refusal(reply)
+    assert "org-secret" not in plan_refusal(reply)  # stored with the reply
     assert account.status()["state"] == "in use"
 
 
@@ -283,7 +300,15 @@ def test_signing_out_ends_the_session_and_keeps_the_registration(openai, account
     assert account.sign_out()
     assert openai.forms[-1]["path"].endswith("/revoke") and openai.forms[-1]["token"] == "refresh-0"
     assert set(account.read()) == {"client_id", "host_id", "subject"}
-    assert not account.signed_in
+    assert not account.in_use
+
+
+def test_new_tokens_are_stored_before_anything_else_is_asked(openai, monkeypatch):
+    account = _account(openai, expires_at=0)
+    monkeypatch.setattr(PlanAccount, "read_models", lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):
+        account.token()
+    assert account.read()["refresh_token"] == openai.refresh_token
 
 
 # ── Signing in ───────────────────────────────────────────────────────
@@ -314,11 +339,20 @@ def test_the_first_sign_in_registers_this_install_and_stores_the_tokens(openai):
     assert PLAN_SCOPE in asked["scope"] and asked["ext_agent_host_id"] == record["host_id"]
     exchange = openai.forms[0]
     assert exchange["client_id"] == "oaiapp_new" and exchange["redirect_uri"] == asked["redirect_uri"]
-    assert record["models"] == [MODEL] and account.status() == {"state": "in use", "models": [MODEL]}
+    assert record["models"] == [MODEL] and account.status() == {"state": "off", "models": [MODEL]}
 
     again, _ = _sign_in(account)  # a returning sign-in's answer may leave the client out
     assert again["client_id"] == "oaiapp_new" and "agent_name_hint" not in again
     assert again["ext_agent_host_id"] == asked["ext_agent_host_id"]
+
+
+def test_the_answer_can_be_pasted_from_a_browser_on_another_machine(openai):
+    account = _signed_out(openai)
+    attempt = SignIn(account, claims=lambda *_: {"nonce": attempt._nonce, "sub": "person"})
+    asked = dict(parse_qsl(urlsplit(attempt.url).query))
+    assert not attempt.answer("hello\n")
+    assert attempt.answer(f"{asked['redirect_uri']}?code=c&client_id=oaiapp_new&state={asked['state']}\n")
+    assert attempt.finish(timeout=1)["client_id"] == "oaiapp_new"
 
 
 def test_another_account_needs_to_be_asked_for(openai):
@@ -339,7 +373,7 @@ def test_an_answer_without_a_usable_code_stores_nothing(openai, answer, why):
     account = _signed_out(openai)
     with pytest.raises(SignInFailed, match=why):
         _sign_in(account, **answer)
-    assert not account.signed_in and openai.forms == []
+    assert account.status()["state"] == "signed out" and openai.forms == []
 
 
 def test_a_sign_in_without_the_plan_permission_is_not_used(openai):
@@ -347,7 +381,7 @@ def test_a_sign_in_without_the_plan_permission_is_not_used(openai):
     account = _signed_out(openai)
     with pytest.raises(SignInFailed, match="paid one"):
         _sign_in(account, client_id="c")
-    assert not account.signed_in
+    assert account.status()["state"] == "signed out"
 
 
 def test_only_an_answer_to_this_attempt_is_taken(openai):

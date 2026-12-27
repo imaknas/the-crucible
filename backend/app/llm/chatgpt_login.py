@@ -68,24 +68,30 @@ class SignIn:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
-                where = urlsplit(self.path)
-                query = dict(parse_qsl(where.query))
-                # Anything can send the browser here; only OpenAI's answer to
-                # this attempt carries its state.
-                ours = where.path == CALLBACK and secrets.compare_digest(
-                    query.get("state", "").encode(), attempt._state.encode())
+                ours = attempt.answer(self.path)
                 self.send_response(200 if ours else 404)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(b"You can close this page and go back to The Crucible." if ours else b"Not found")
-                if ours and not attempt._answered.is_set():
-                    attempt._answer = query
-                    attempt._answered.set()
 
             def log_message(self, *_args: Any) -> None:
                 pass  # the request line holds the code
 
         return Handler
+
+    def answer(self, address: str) -> bool:
+        """Take the address OpenAI sent the browser back to: from the
+        listener, or pasted by a person whose browser runs on another
+        machine. Whether it answers this attempt: anything can send a
+        browser here, but only OpenAI's answer carries the attempt's state."""
+        where = urlsplit(address.strip())
+        query = dict(parse_qsl(where.query))
+        ours = where.path == CALLBACK and secrets.compare_digest(
+            query.get("state", "").encode(), self._state.encode())
+        if ours and not self._answered.is_set():
+            self._answer = query
+            self._answered.set()
+        return ours
 
     def finish(self, timeout: float = 600.0) -> dict[str, Any]:
         """Wait for the browser, then store the sign-in. The stored record."""
@@ -124,4 +130,5 @@ class SignIn:
                 raise SignInFailed("That is another ChatGPT account than before: sign in with --another-account to use it.")
             record.update(client_id=client_id, subject=claims["sub"], email=claims.get("email"))
             self._account.keep(record, tokens)
-            return dict(record)
+        self._account.read_models(tokens["access_token"])
+        return self._account.read()

@@ -7,7 +7,8 @@ Responses API, with an access token of theirs in place of an API key. What it
 writes counts toward the plan's allowance and costs nothing more.
 
 - ``PlanAccount`` is the sign-in kept on disk (``Storage.plan_path``): its
-  tokens, the models the plan offers, and why it can't be used right now.
+  tokens, the models the plan offers, whether answers use it (``on``: signing
+  in alone changes nothing) and why it can't be used right now.
 - ``PlanFirst`` stands where ChatOpenAI keeps the SDK's client: a streamed
   answer is asked on the plan first, and at the API key when the plan doesn't
   give one. That is only decided before any text has arrived, and the reply
@@ -18,7 +19,6 @@ same thing there), a stored answer (so one whose connection dies can't be
 fetched, unlike llm/recovery.py's), and bodies over about 1 MiB. Signing in is
 llm/chatgpt_login.py."""
 
-import fcntl
 import json
 import logging
 import os
@@ -91,7 +91,10 @@ class PlanAccount:
     @contextmanager
     def change(self) -> Iterator[dict[str, Any]]:
         """The stored record, to change in place: written back whole (mode
-        600, replaced in one step) while no other process can."""
+        600, replaced in one step) while no other process can. Also when the
+        block raises, so tokens that were just renewed are never lost."""
+        import fcntl  # not on Windows, where the app runs without a plan
+
         folder = os.path.dirname(self.path)
         os.makedirs(folder, exist_ok=True)
         with open(os.open(self.path + ".lock", os.O_CREAT | os.O_RDWR, 0o600), "w") as lock:
@@ -108,13 +111,22 @@ class PlanAccount:
                     os.replace(name, self.path)
 
     @property
-    def signed_in(self) -> bool:
-        return bool(self.read().get("refresh_token"))
+    def in_use(self) -> bool:
+        record = self.read()
+        return bool(record.get("on") and record.get("refresh_token"))
+
+    def turn(self, on: bool) -> None:
+        """Let answers use the plan, or not."""
+        with self.change() as record:
+            if on and not record.get("refresh_token"):
+                raise PlanUnavailable("nobody is signed in to ChatGPT")
+            record["on"] = on
 
     def status(self) -> dict[str, Any]:
-        """{state: signed out | ended | paused | in use, models (None: unknown)}."""
+        """{state: signed out | ended | off | paused | in use, models (None: unknown)}."""
         record = self.read()
-        state = ("ended" if record.get("ended") else "signed out" if not record.get("refresh_token")
+        state = ("signed out" if not record.get("refresh_token") else "ended" if record.get("ended")
+                 else "off" if not record.get("on")
                  else "paused" if record.get("paused_until", 0) > self._clock() else "in use")
         return {"state": state, "models": record.get("models")}
 
@@ -134,9 +146,11 @@ class PlanAccount:
         with self.change() as record:
             self._usable(record)
             # Another process may have renewed it while this one waited.
-            if record["expires_at"] - self._clock() <= REFRESH_BEFORE:
+            if renew := record["expires_at"] - self._clock() <= REFRESH_BEFORE:
                 self._renew(record)
-            return record["access_token"]
+        if renew:
+            self.read_models(record["access_token"])
+        return record["access_token"]
 
     def _usable(self, record: Mapping[str, Any]) -> None:
         if record.get("ended"):
@@ -163,22 +177,25 @@ class PlanAccount:
         self.keep(record, response.json())
 
     def keep(self, record: dict[str, Any], tokens: Mapping[str, Any]) -> None:
-        """Put a token response into the record, with what the plan offers."""
+        """Put a token response into the record."""
         record.update(access_token=tokens["access_token"], refresh_token=tokens["refresh_token"],
                       expires_at=self._clock() + float(tokens.get("expires_in") or 3600))
         if tokens.get("scope"):
             record["scopes"] = tokens["scope"].split()
         for gone in ("ended", "paused_until"):
             record.pop(gone, None)
+
+    def read_models(self, access_token: str) -> None:
+        """Ask what the plan offers and store it. A failure keeps the last list."""
         try:
-            record["models"] = self._models(tokens["access_token"])
+            response = httpx.get(f"{self.api}/models", timeout=30, headers={"Authorization": f"Bearer {access_token}"})
+            response.raise_for_status()
+            models = [m["slug"] for m in response.json()["models"] if m.get("visibility") == "list"]
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
             log.warning("Could not read the ChatGPT plan's models: %s", type(error).__name__)
-
-    def _models(self, access_token: str) -> list[str]:
-        response = httpx.get(f"{self.api}/models", timeout=30, headers={"Authorization": f"Bearer {access_token}"})
-        response.raise_for_status()
-        return [m["slug"] for m in response.json()["models"] if m.get("visibility") == "list"]
+            return
+        with self.change() as record:
+            record["models"] = models
 
     def pause(self) -> None:
         with self.change() as record:
@@ -201,11 +218,11 @@ class PlanAccount:
 
 
 def current_plan() -> Optional[PlanAccount]:
-    """The sign-in this run's storage holds; None when nobody signed in."""
+    """The sign-in this run's storage holds; None unless it is there and on."""
     if not has_storage():
         return None
     account = PlanAccount(current_storage().plan_path)
-    return account if account.signed_in else None
+    return account if account.in_use else None
 
 
 def plan_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -297,7 +314,8 @@ class _Stream:
                 for event in stream:
                     if held is not None:
                         if event.type in ("error", "response.failed"):
-                            raise self._refused(_event_error(event))
+                            error = event if event.type == "error" else event.response.error
+                            raise self._refused(getattr(error, "code", None), getattr(error, "message", None))
                         held.append(event)
                         if not event.type.startswith(("response.output_text.", "response.refusal.")) and event.type not in (
                                 "response.completed", "response.incomplete"):
@@ -310,7 +328,7 @@ class _Stream:
         except openai.APIStatusError as error:
             if held is None:
                 raise
-            raise self._refused(f"{error.status_code} {error.code or ''} {error.message}") from None
+            raise self._refused(error.code or f"HTTP {error.status_code}", error.message) from None
         except openai.APIConnectionError as error:
             if held is None:
                 raise
@@ -318,16 +336,14 @@ class _Stream:
         if held is not None:
             raise PlanUnavailable("the connection closed before it answered")
 
-    def _refused(self, error: str) -> PlanUnavailable:
-        if "usage_limit_exceeded" in error:
+    def _refused(self, code: Optional[str], message: Optional[str]) -> PlanUnavailable:
+        if "usage_limit_exceeded" in (code or ""):
             self._account.pause()
             return PlanUnavailable("the ChatGPT plan's usage limit was reached")
-        return PlanUnavailable(f"the ChatGPT plan refused it ({error[:200].strip()})")
-
-
-def _event_error(event: Any) -> str:
-    error = event if event.type == "error" else event.response.error
-    return f"{getattr(error, 'code', None) or ''} {getattr(error, 'message', None) or ''}"
+        # The message may name the account, and the reason is stored with the
+        # reply: only the log gets it.
+        log.warning("The ChatGPT plan refused %s: %s %s", self._payload["model"], code, message)
+        return PlanUnavailable(f"the ChatGPT plan refused it ({code or 'no code given'})")
 
 
 def _noted(event: Any, note: Mapping[str, str]) -> Any:

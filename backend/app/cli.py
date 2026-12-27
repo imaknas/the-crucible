@@ -2454,10 +2454,9 @@ def chatgpt_login(
     another_account: bool = typer.Option(False, "--another-account", help="Sign in with another ChatGPT account than before."),
     format_output: str = _opt_format(),
 ):
-    """Sign in with ChatGPT (in the browser), so OpenAI answers use a paid plan's allowance.
-
-    An answer the plan can't write is asked at the API key instead, and says so."""
+    """Sign in with ChatGPT in the browser. Answers use the plan once `crucible chatgpt on` says so."""
     as_json = _check_format(format_output)
+    import threading
     import webbrowser
 
     import httpx
@@ -2465,12 +2464,43 @@ def chatgpt_login(
     from app.llm.chatgpt_login import SignIn, SignInFailed
 
     attempt = SignIn(_plan_account(), another_account)
-    typer.echo(f"Opening the browser to sign in with ChatGPT. If it doesn't open, go to:\n{attempt.url}", err=True)
+    typer.echo(f"Opening the browser to sign in with ChatGPT. If it doesn't open, go to:\n{attempt.url}\n\n"
+               "If your browser is on another machine, its last page won't load: paste that page's address here.", err=True)
+
+    def pasted() -> None:
+        for line in sys.stdin:
+            if attempt.answer(line):
+                return
+            typer.echo("That isn't the address this sign-in ends on.", err=True)
+
+    threading.Thread(target=pasted, daemon=True).start()
     webbrowser.open(attempt.url)
     try:
         attempt.finish()
     except (SignInFailed, httpx.HTTPError) as e:
         _fail(str(e) or type(e).__name__, as_json)
+    _chatgpt_status(as_json)
+
+
+@chatgpt_app.command("on")
+def chatgpt_on(format_output: str = _opt_format()):
+    """Let OpenAI answers use the plan. One it can't write is asked at the API key, and says so."""
+    _chatgpt_turn(True, _check_format(format_output))
+
+
+@chatgpt_app.command("off")
+def chatgpt_off(format_output: str = _opt_format()):
+    """Bill OpenAI answers to the API key again, staying signed in."""
+    _chatgpt_turn(False, _check_format(format_output))
+
+
+def _chatgpt_turn(on: bool, as_json: bool) -> None:
+    from app.llm.chatgpt_plan import PlanUnavailable
+
+    try:
+        _plan_account().turn(on)
+    except PlanUnavailable as e:
+        _fail(f"{e} (crucible chatgpt login)", as_json)
     _chatgpt_status(as_json)
 
 
@@ -2494,8 +2524,13 @@ def _chatgpt_status(as_json: bool) -> None:
     from rich.markup import escape
 
     from app.llm.chatgpt_plan import USAGE_PAGE
+    from app.registry import MODEL_REGISTRY
 
     status = _plan_account().status()
+    if status["models"] is not None:
+        # Offered here but not on the plan: these stay on the API key.
+        status["not_on_plan"] = [m["id"] for m in MODEL_REGISTRY.values()
+                                 if m["family"] == "openai" and m["id"] not in status["models"]]
     if as_json:
         _emit_json(status)
     elif status["state"] == "signed out":
@@ -2504,12 +2539,17 @@ def _chatgpt_status(as_json: bool) -> None:
         console.print("[red]The ChatGPT sign-in has ended[/red]: OpenAI answers are billed to the API key. "
                       "Sign in again with: crucible chatgpt login")
     else:
-        if status["state"] == "paused":
+        if status["state"] == "off":
+            console.print("Signed in to ChatGPT, but OpenAI answers are still billed to the API key. "
+                          "Use the plan with: crucible chatgpt on")
+        elif status["state"] == "paused":
             console.print("[yellow]The plan's usage limit was reached[/yellow]: OpenAI answers are billed to the API key for now.")
         else:
             console.print("[green]You're using your ChatGPT plan[/green]: OpenAI answers count toward its usage.")
         models = status["models"]
         console.print("Models: " + (escape(", ".join(models)) if models else "unknown" if models is None else "none"))
+        if status.get("not_on_plan"):
+            console.print("Not on the plan, so billed to the API key: " + escape(", ".join(status["not_on_plan"])))
         console.print(f"Manage usage: {USAGE_PAGE}")
     if status["state"] == "ended":
         raise typer.Exit(1)
