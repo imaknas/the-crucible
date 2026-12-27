@@ -12,6 +12,10 @@ wheels/
 # Environment variables (contains API keys!)
 .env
 
+# ChatGPT sign-in (llm/chatgpt_plan.py): the file, its lock, one being written
+.chatgpt-plan-*
+chatgpt-plan.json*
+
 # SQLite database (local state, can be large)
 checkpoints.sqlite
 checkpoints.sqlite-shm

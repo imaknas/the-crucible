@@ -12,11 +12,12 @@ from langgraph.graph import StateGraph, END
 from app.core.schema import CrucibleState, is_summary_message, summary_message
 # Re-exported: the eval harness and tests read the marker from here.
 from app.core.schema import SUMMARY_MARKER as SUMMARY_MARKER
-from app.registry import MODEL_REGISTRY
+from app.registry import MODEL_REGISTRY, display_name
 from langchain_core.runnables import RunnableConfig
 
 from app.utils.helpers import extract_text
 from app.services import rag as rag_service
+from app.llm.chatgpt_plan import plan_refusal
 from app.llm import model_factory_from
 from app.llm.providers import REQUEST_NOTES_HEADER, unstreamed
 from app.services.documents import document_thread, documents_for_run
@@ -75,7 +76,6 @@ def effort_from(config: Optional[RunnableConfig]) -> Optional[str]:
 
 def effort_notice(model_id: str, choice: str, levels: Optional[List[str]]) -> str:
     """Why a model answered at its default although the run asked for `choice`."""
-    from app.registry import display_name
 
     name = display_name(model_id)
     if levels is None:
@@ -743,6 +743,8 @@ def drafting_node(state: CrucibleState, config: RunnableConfig):
     update = {"messages": [response], "is_deliberation": False}
     if effort_choice and not effort_level:
         cut.append(effort_notice(active_peer, effort_choice, effort_levels))
+    if refused := plan_refusal(response):
+        cut.append(f"{display_name(active_peer)} was billed to the OpenAI API key: {refused}.")
     if cut:
         update["notices"] = [*(state.get("notices") or []), *cut]
     return update

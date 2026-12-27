@@ -43,6 +43,8 @@ app = typer.Typer(
 )
 debates_app = typer.Typer(help="List, read, continue, redirect or delete debates.", no_args_is_help=True)
 app.add_typer(debates_app, name="debates")
+chatgpt_app = typer.Typer(help="Let OpenAI answers use your ChatGPT plan instead of the API key.", no_args_is_help=True)
+app.add_typer(chatgpt_app, name="chatgpt")
 cases_app = typer.Typer(help="Save a turn as a case, list, read or delete cases (replay one with `replay`).",
                         no_args_is_help=True)
 app.add_typer(cases_app, name="cases")
@@ -2279,6 +2281,8 @@ def spend(
         table.add_column(col, justify=justify)
     for r in rows:
         cost = f"${r['cost_usd']:,.4f}" + (f" + {r['unpriced']} unpriced" if r["unpriced"] else "")
+        if r["plan_calls"]:
+            cost += f" + {r['plan_calls']} on the ChatGPT plan (${r['plan_value_usd']:,.2f} at API prices)"
         label = r["key"] or "(unknown)"
         if by == "session":
             label = f"{r['caller'] or '(unknown)'} · {r['key'] or 'session unknown'}"
@@ -2434,6 +2438,81 @@ def keys(
         return
     for name, s in status.items():
         console.print(f"{name:20} {s['masked'] if s['set'] else '[dim]not set[/dim]'}")
+
+
+# ─── CHATGPT Commands ───────────────────────────────────────────
+
+
+def _plan_account():
+    from app.llm.chatgpt_plan import PlanAccount
+
+    return PlanAccount(current_storage().plan_path)
+
+
+@chatgpt_app.command("login")
+def chatgpt_login(
+    another_account: bool = typer.Option(False, "--another-account", help="Sign in with another ChatGPT account than before."),
+    format_output: str = _opt_format(),
+):
+    """Sign in with ChatGPT (in the browser), so OpenAI answers use a paid plan's allowance.
+
+    An answer the plan can't write is asked at the API key instead, and says so."""
+    as_json = _check_format(format_output)
+    import webbrowser
+
+    import httpx
+
+    from app.llm.chatgpt_login import SignIn, SignInFailed
+
+    attempt = SignIn(_plan_account(), another_account)
+    typer.echo(f"Opening the browser to sign in with ChatGPT. If it doesn't open, go to:\n{attempt.url}", err=True)
+    webbrowser.open(attempt.url)
+    try:
+        attempt.finish()
+    except (SignInFailed, httpx.HTTPError) as e:
+        _fail(str(e) or type(e).__name__, as_json)
+    _chatgpt_status(as_json)
+
+
+@chatgpt_app.command("logout")
+def chatgpt_logout(format_output: str = _opt_format()):
+    """End the ChatGPT sign-in: OpenAI answers go back to the API key."""
+    as_json = _check_format(format_output)
+    confirmed = _plan_account().sign_out()
+    if not confirmed:
+        typer.echo("OpenAI didn't confirm that the session ended: disconnect The Crucible in ChatGPT's settings.", err=True)
+    _chatgpt_status(as_json)
+
+
+@chatgpt_app.command("status")
+def chatgpt_status(format_output: str = _opt_format()):
+    """Whether a ChatGPT plan is in use, and for which models. Exits 1 when the sign-in has ended."""
+    _chatgpt_status(_check_format(format_output))
+
+
+def _chatgpt_status(as_json: bool) -> None:
+    from rich.markup import escape
+
+    from app.llm.chatgpt_plan import USAGE_PAGE
+
+    status = _plan_account().status()
+    if as_json:
+        _emit_json(status)
+    elif status["state"] == "signed out":
+        console.print("Not signed in to ChatGPT: OpenAI answers are billed to the API key.")
+    elif status["state"] == "ended":
+        console.print("[red]The ChatGPT sign-in has ended[/red]: OpenAI answers are billed to the API key. "
+                      "Sign in again with: crucible chatgpt login")
+    else:
+        if status["state"] == "paused":
+            console.print("[yellow]The plan's usage limit was reached[/yellow]: OpenAI answers are billed to the API key for now.")
+        else:
+            console.print("[green]You're using your ChatGPT plan[/green]: OpenAI answers count toward its usage.")
+        models = status["models"]
+        console.print("Models: " + (escape(", ".join(models)) if models else "unknown" if models is None else "none"))
+        console.print(f"Manage usage: {USAGE_PAGE}")
+    if status["state"] == "ended":
+        raise typer.Exit(1)
 
 
 # ─── CATALOG-SYNC Command ───────────────────────────────────────

@@ -20,6 +20,7 @@ from typing import Any, Awaitable, Callable, Mapping, Optional, Protocol
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import Runnable
 
+from app.llm.chatgpt_plan import PlanAccount, PlanFirst, current_plan
 from app.llm.gemini_background import BackgroundInteractions
 from app.llm.recovery import DEFAULT_RECOVERY, RecoveringClient, Recovery
 
@@ -286,16 +287,21 @@ def _effort(effort: Optional[str]) -> dict:
 
 class OpenAIProvider:
     def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE,
-                 recovery: Recovery = DEFAULT_RECOVERY):
+                 recovery: Recovery = DEFAULT_RECOVERY, plan: Callable[[], Optional[PlanAccount]] = current_plan):
         self.timeout = timeout
         self.keep_alive = keep_alive
         self.recovery = recovery
+        # The ChatGPT sign-in whose plan writes answers before the API key does.
+        self.plan = plan
 
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
         probes = {} if _behind_proxy() else {"http_socket_options": self.keep_alive.socket_options()}
         llm = _caching_chat_openai()(model=model_id, timeout=self.timeout.httpx(), stream_chunk_timeout=None, **probes,
                                      **_key("api_key", api_key), **_effort(effort))
-        return _recovering(llm, self.recovery)
+        llm = _recovering(llm, self.recovery)
+        if plan := self.plan():
+            llm.root_client = PlanFirst(llm.root_client, plan)
+        return llm
 
     def with_web_search(self, llm: Any) -> Runnable:
         return llm.bind_tools([{"type": "web_search_preview"}])

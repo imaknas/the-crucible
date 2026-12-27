@@ -50,6 +50,20 @@ describe("formatMetrics", () => {
     expect(formatMetrics(null)).toBe("");
   });
 
+  it("says when the ChatGPT plan paid, and what that was worth", () => {
+    const onPlan = {
+      ...one,
+      cost_usd: 0,
+      paid_by: "chatgpt_plan" as const,
+      api_price_usd: 0.0123,
+    };
+    expect(formatMetrics(onPlan)).toMatch(/ChatGPT plan/);
+    expect(formatMetrics(onPlan)).not.toMatch(/\$0/);
+    expect(metricsBreakdown(onPlan)).toContain(
+      "Cost: none, it counts toward your ChatGPT plan's usage ($0.012300 at API prices)",
+    );
+  });
+
   it("formats costs at a useful precision", () => {
     expect(formatCost(0)).toBe("$0");
     expect(formatCost(0.00012)).toBe("$0.0001");

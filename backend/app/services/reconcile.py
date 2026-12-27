@@ -46,7 +46,8 @@ def compare(bills: Iterable[Mapping[str, Any]], calls: Iterable[Mapping[str, Any
     recorded: Dict[str, Dict[str, List[float]]] = defaultdict(lambda: defaultdict(lambda: [0.0, 0]))
     for c in calls:
         day = c.get("day") or ""
-        if not first <= day <= last:
+        # What the ChatGPT plan paid is on no API bill.
+        if not first <= day <= last or c.get("on_plan"):
             continue
         cell = recorded[family_of(c.get("model")) or "unknown"][day]
         cell[0] += c.get("cost_usd") or 0.0

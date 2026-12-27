@@ -87,6 +87,12 @@ class Storage:
             env_path=env_file(environ),
         )
 
+    @property
+    def plan_path(self) -> str:
+        """The ChatGPT sign-in (llm/chatgpt_plan.py), beside the database: a
+        run pointed at a database of its own (an experiment) has none."""
+        return os.path.join(os.path.dirname(os.path.abspath(self.db_path)), "chatgpt-plan.json")
+
     def under(self, root: str) -> "Storage":
         """Every location inside ``root`` (a scratch area for a run)."""
         return replace(

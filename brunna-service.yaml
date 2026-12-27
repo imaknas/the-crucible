@@ -28,6 +28,7 @@ secrets:
   optional: true
 network:
 - api.openai.com
+- auth.openai.com
 - api.anthropic.com
 - generativelanguage.googleapis.com
 - api.x.ai
@@ -37,6 +38,10 @@ data:
   what: "conversations, their branches, debates, votes, reviews, checks and saved cases"
 - path: uploads
   what: "files uploaded to conversations"
+- path: chatgpt-plan.json
+  what: "the ChatGPT sign-in, when OpenAI answers use a ChatGPT plan"
+  backup: false
+  why: "its tokens change every hour; sign in again with `crucible chatgpt login`"
 - path: chroma_db
   what: "the search index of uploaded files"
   backup: false

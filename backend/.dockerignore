@@ -11,6 +11,7 @@ build/
 .git/
 .gitignore
 *.sqlite
+chatgpt-plan.json*
 *.sqlite-journal
 uploads/
 .pytest_cache/

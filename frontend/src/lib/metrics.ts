@@ -39,6 +39,10 @@ export interface ReplyMetrics {
   /** Web searches the provider bills the reply for (included in cost_usd where priced); absent in older payloads. */
   web_searches?: number;
   cost_usd: number | null;
+  /** Set when the person's ChatGPT plan paid (cost_usd is then 0). */
+  paid_by?: "chatgpt_plan";
+  /** What the API key would have been billed for an answer the plan paid. */
+  api_price_usd?: number | null;
   /** The other calls made for this reply; null (or absent, older payloads) for none. */
   helpers?: UsageSummary | null;
 }
@@ -80,6 +84,7 @@ function tokens(m: ReplyMetrics): string {
 }
 
 function cost(m: ReplyMetrics | TurnMetrics): string {
+  if (m.paid_by) return "ChatGPT plan";
   const unpriced = "unpriced" in m ? m.unpriced : 0;
   if (unpriced && m.cost_usd !== null)
     return `${formatCost(m.cost_usd)} + ${unpriced} price unknown`;
@@ -165,7 +170,14 @@ export function metricsBreakdown(m: ReplyMetrics | TurnMetrics): string[] {
   }
   if (hasTokens(m)) {
     const exact = m.cost_usd === null ? null : `$${m.cost_usd.toFixed(6)}`;
-    if (turn && m.unpriced) {
+    if (m.paid_by) {
+      const worth = m.api_price_usd
+        ? ` ($${m.api_price_usd.toFixed(6)} at API prices)`
+        : "";
+      lines.push(
+        `Cost: none, it counts toward your ChatGPT plan's usage${worth}`,
+      );
+    } else if (turn && m.unpriced) {
       lines.push(
         `Cost: ${exact ?? "unknown"}, not counting ${m.unpriced} answer${m.unpriced > 1 ? "s" : ""} without a known price`,
       );

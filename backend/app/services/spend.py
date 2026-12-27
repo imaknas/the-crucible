@@ -23,9 +23,11 @@ GROUPINGS: Dict[str, Callable[[Mapping[str, Any]], Optional[str]]] = {
 }
 
 
-def _call(caller, source, session, model, day, kind, cost, unpriced, input_tokens, output_tokens) -> Dict[str, Any]:
+def _call(caller, source, session, model, day, kind, cost, unpriced, input_tokens, output_tokens,
+          on_plan: bool = False, plan_value: Optional[float] = None) -> Dict[str, Any]:
     return {"caller": caller, "source": source if caller else None, "session": session if caller else None, "model": model, "day": day, "kind": kind,
-            "cost_usd": cost, "unpriced": unpriced, "input_tokens": input_tokens or 0, "output_tokens": output_tokens or 0}
+            "cost_usd": cost, "unpriced": unpriced, "input_tokens": input_tokens or 0, "output_tokens": output_tokens or 0,
+            "on_plan": on_plan, "plan_value_usd": plan_value or 0.0}
 
 
 def _stored(entry: Mapping[str, Any], day: Optional[str], kind: str, caller: Optional[str] = None,
@@ -40,7 +42,8 @@ def _stored(entry: Mapping[str, Any], day: Optional[str], kind: str, caller: Opt
 async def recorded_calls(graph_app) -> List[Dict[str, Any]]:
     """Every priced model call the database records: {caller, session, model, day,
     kind, cost_usd (None: no known price), unpriced, input_tokens,
-    output_tokens}."""
+    output_tokens, on_plan (written on the ChatGPT plan, so cost_usd is 0),
+    plan_value_usd (what the API key would have been billed for it)}."""
     from app.services.tree import load_thread_states
 
     calls: List[Dict[str, Any]] = []
@@ -67,7 +70,7 @@ async def recorded_calls(graph_app) -> List[Dict[str, Any]]:
             if m and m.get("input_tokens") is not None:
                 calls.append(_call(caller, source, session, getattr(msg, "name", None) or state.values.get("active_peer"), day,
                                    "reply", m["cost_usd"], int(m["cost_usd"] is None),
-                                   m["input_tokens"], m["output_tokens"]))
+                                   m["input_tokens"], m["output_tokens"], bool(m.get("paid_by")), m.get("api_price_usd")))
             for entry in (msg.additional_kwargs or {}).get(HELPERS_KEY) or []:
                 calls.append(_stored(entry, day, "helper", caller, source, session))
     for kind, _thread, record in db.stored_call_records():
@@ -83,6 +86,7 @@ def spend(calls: Iterable[Mapping[str, Any]], by: str = "caller", since: Optiona
           renames: Optional[Mapping[str, str]] = None) -> List[Dict[str, Any]]:
     """The calls summed per ``by`` (caller, session, model or day), most spent first:
     [{key, calls, cost_usd, unpriced, input_tokens, output_tokens, sources}],
+    with ``plan_calls`` and ``plan_value_usd`` for those the ChatGPT plan paid,
     ``sources`` saying where the callers came from (platform, configured,
     web; None for unknown).
     ``since`` (YYYY-MM-DD) leaves out calls made before that day;
@@ -100,10 +104,12 @@ def spend(calls: Iterable[Mapping[str, Any]], by: str = "caller", since: Optiona
         # A project's calls with no session known are a row of their own.
         group = (caller, k) if by == "session" else k
         row = rows.setdefault(group, {"key": k, **({"caller": caller} if by == "session" else {}), "calls": 0, "cost_usd": 0.0, "unpriced": 0,
-                                  "input_tokens": 0, "output_tokens": 0, "sources": []})
+                                  "input_tokens": 0, "output_tokens": 0, "plan_calls": 0, "plan_value_usd": 0.0, "sources": []})
         if c.get("source") not in row["sources"]:
             row["sources"].append(c.get("source"))
         row["calls"] += 1
+        row["plan_calls"] += int(c.get("on_plan") or 0)
+        row["plan_value_usd"] += c.get("plan_value_usd") or 0.0
         row["cost_usd"] += c["cost_usd"] or 0.0
         row["unpriced"] += c["unpriced"]
         row["input_tokens"] += c["input_tokens"]
