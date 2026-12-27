@@ -2641,6 +2641,8 @@ _ANTIGRAVITY_STATES = {
 def _antigravity_status(as_json: bool) -> None:
     from rich.markup import escape
 
+    from datetime import datetime
+
     from app.llm.google_plan import USAGE_HELP
 
     status = _google_plan().status()
@@ -2651,6 +2653,10 @@ def _antigravity_status(as_json: bool) -> None:
         if status["state"] not in ("signed out", "ended", "suspended"):
             models = [m for m in status["models"] or [] if m.startswith("gemini")]
             console.print("Models: " + (escape(", ".join(models)) or "unknown"))
+            for window in status["remaining"]:
+                resets = f", resets {datetime.fromtimestamp(window['resets']):%a %H:%M}" if window["resets"] else ""
+                name = "this week" if window["window"] == "weekly" else f"in the {window['window']} window"
+                console.print(f"Left {name}: {window['left']:.0%}{resets}")
             console.print(f"About its usage limits: {USAGE_HELP}")
     if status["state"] in ("ended", "suspended"):
         raise typer.Exit(1)

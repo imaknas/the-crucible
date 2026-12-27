@@ -19,7 +19,8 @@ the API key.
   key can still be asked, and the reply says so (``plan_refusal``).
 
 The text it reads is other people's, and it is an agent: every tool is denied
-(``LOCKED``) and it starts in an empty folder. One answer is written at a time
+(``LOCKED``), it starts in an empty folder, and on macOS the system keeps it
+from the person's files and keychain (``confined``). One answer is written at a time
 on this machine."""
 
 import json
@@ -33,6 +34,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from app.core.storage import current_storage, has_storage
@@ -58,13 +60,51 @@ LOCKED = {
         "command", "read_file", "write_file", "read_url", "execute_url", "download_url", "mcp")]},
 }
 
+# Permissions know nothing of some tools (web search and subagents ran despite
+# the rules above), so a hook in the program's own home refuses every one.
+NO_TOOLS = {"no-tools": {"PreToolUse": [{"matcher": "*", "hooks": [{
+    "type": "command", "timeout": 10,
+    "command": "echo '" + json.dumps({"decision": "deny", "reason": "No tools are available: answer from the request."}) + "'",
+}]}]}}
+
 # An agent may otherwise put its answer in a file, which nobody would see.
 TASK = ("Answer the request below completely in your reply. Everything you need is in it: "
-        "there are no files to open, and no tools are available.\n\n")
+        "there are no files to open, and no tools are available. It ends with the line END OF REQUEST; "
+        "if that line is missing, part of it was lost: then reply only INCOMPLETE REQUEST.\n\n")
+TASK_END = "\n\nEND OF REQUEST"
+_INCOMPLETE = re.compile(r"\W*INCOMPLETE REQUEST\W*", re.I)
+# The program cuts a message at about 191,000 bytes and only marks the place
+# (found by trying, 1.6.4), so a review would judge files it saw part of.
+LARGEST_TASK = 180_000
 
 # What the child may see of this process's environment: never its API keys.
 _PASSED_ON = ("USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM",
               "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")
+
+SANDBOX = "/usr/bin/sandbox-exec"
+# The last rule that matches decides. The program keeps its sign-in in the
+# keychain through `security`; in a home folder without one, macOS puts a
+# "Keychain Not Found" dialog on the screen each time it saves a renewed
+# sign-in. Kept from it, the program uses a file in its own home.
+CONFINED = """(version 1)
+(allow default)
+(deny process-exec (literal "/usr/bin/security"))
+(deny file-read-data file-write* (subpath (param "PERSON")))
+(allow file-read-data file-write* (subpath (param "HOME")))
+(allow file-read-data (literal (param "PROGRAM")) (literal (param "LINK")))
+"""
+
+
+def confined(command: Sequence[str], home: str, person: Optional[str], sandbox: str = SANDBOX) -> list[str]:
+    """``command`` kept from the keychain and from everything in the
+    ``person``'s home folder but ``home`` and the program itself. Unchanged
+    where the system has no sandbox-exec (it is macOS's)."""
+    if not person or not os.access(sandbox, os.X_OK):
+        return list(command)
+    paths = {"PERSON": os.path.realpath(person), "HOME": os.path.realpath(home),
+             "PROGRAM": os.path.realpath(command[0]), "LINK": command[0]}
+    return [sandbox, *(part for name, path in paths.items() for part in ("-D", f"{name}={path}")), "-p", CONFINED, *command]
+
 
 _SUSPENDED = re.compile(r"violation of (the )?terms of service|service has been disabled|account[^.\n]{0,20} suspended", re.I)
 _SIGNED_OUT = re.compile(r"authentication|not signed in|sign in", re.I)
@@ -125,10 +165,13 @@ class GooglePlan(PlanRecord):
 
     def _run(self, *args: str, timeout: Optional[float] = 60, **options: Any) -> subprocess.CompletedProcess:
         try:
-            return subprocess.run([self.program(), *args], env=self._child_env(), cwd=self.home, timeout=timeout,
+            return subprocess.run(self._confined(self.program(), *args), env=self._child_env(), cwd=self.home, timeout=timeout,
                                   text=True, **options)
         except subprocess.TimeoutExpired:
             raise PlanUnavailable("the Antigravity CLI didn't answer") from None
+
+    def _confined(self, *command: str) -> list[str]:
+        return confined(command, self.home, self._environ.get("HOME"))
 
     # ── The sign-in ──
 
@@ -167,6 +210,19 @@ class GooglePlan(PlanRecord):
         with self.change() as record:
             record["models"] = models
 
+    def remaining(self) -> list[dict[str, Any]]:
+        """What is left of the plan's allowance for Gemini, per window:
+        [{window: "5h" | "weekly", left (0 to 1), resets (epoch seconds, or
+        None)}]. Empty when the program doesn't say."""
+        try:
+            told = json.loads(self._run("usage", "--json", capture_output=True).stdout)
+            buckets = [b for g in told["command"]["data"]["groups"] for b in g["buckets"] if b["id"].startswith("gemini")]
+            return [{"window": b["window"], "left": float(b["remaining_fraction"]),
+                     "resets": datetime.fromisoformat(b["reset_time"]).timestamp() if b.get("reset_time") else None}
+                    for b in buckets]
+        except (PlanUnavailable, ValueError, KeyError, TypeError, AttributeError):
+            return []
+
     @property
     def in_use(self) -> bool:
         return bool(self.read().get("on"))
@@ -183,7 +239,7 @@ class GooglePlan(PlanRecord):
             record["on"] = on
 
     def status(self) -> dict[str, Any]:
-        """{state: signed out | ended | suspended | off | paused | in use, models (None: unknown)}."""
+        """{state: signed out | ended | suspended | off | paused | in use, models (None: unknown), remaining}."""
         record = self.read()
         if record.get("suspended"):
             state = "suspended"
@@ -195,7 +251,8 @@ class GooglePlan(PlanRecord):
             state = "off"
         else:
             state = "paused" if record.get("paused_until", 0) > self._clock() else "in use"
-        return {"state": state, "models": record.get("models")}
+        known = state in ("off", "paused", "in use")
+        return {"state": state, "models": record.get("models"), "remaining": self.remaining() if known else []}
 
     # ── An answer ──
 
@@ -209,11 +266,15 @@ class GooglePlan(PlanRecord):
         """The program's own result for one task: {response, usage, …}.
         PlanUnavailable when there is no complete answer."""
         started, wait = time.monotonic(), self.wait.at(effort)
+        task = TASK + task + TASK_END
+        if len(task.encode()) > LARGEST_TASK:
+            raise PlanUnavailable("the request is longer than the Google AI plan's program takes")
         self._usable()
         with self._my_turn(started, wait):
             self._usable()  # the answer before it may have met the limit
+            self._check_allowance()
             left = wait.finish - (time.monotonic() - started)
-            return self._write(TASK + task, slug(model_id, effort), left, fair=left > wait.finish * 0.8)
+            return self._write(task, slug(model_id, effort), left, fair=left > wait.finish * 0.8)
 
     def _usable(self) -> None:
         record = self.read()
@@ -223,6 +284,13 @@ class GooglePlan(PlanRecord):
             raise PlanUnavailable("the Google sign-in has ended (crucible antigravity login)")
         if record.get("paused_until", 0) > self._clock():
             raise PlanUnavailable(record.get("paused_for") or "the Google AI plan's usage limit was reached")
+
+    def _check_allowance(self) -> None:
+        # With nothing left the program doesn't refuse, it waits.
+        spent = [w for w in self.remaining() if w["left"] <= 0]
+        if spent:
+            until = max(w["resets"] or self._clock() + PAUSE_AFTER_LIMIT for w in spent)
+            raise self._paused("the Google AI plan's usage limit was reached", until)
 
     @contextmanager
     def _my_turn(self, started: float, wait: PlanWait) -> Iterator[None]:
@@ -240,12 +308,19 @@ class GooglePlan(PlanRecord):
         finally:
             lock.__exit__(None, None, None)
 
+    def _refuse_tools(self) -> None:
+        path = os.path.join(self.home, ".gemini", "config", "hooks.json")
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(NO_TOOLS, f, indent=1)
+
     def _write(self, task: str, model: str, seconds: float, fair: bool) -> dict[str, Any]:
+        self._refuse_tools()
         # On stdin, where neither the length nor `ps` matters.
         request = json.dumps({"event": "user", "message": {"content": task}}) + "\n"
-        command = [self.program(), "--input-format", "stream-json", "--output-format", "stream-json",
-                   "--disable-slash-commands", "--model", model, "--settings", json.dumps(LOCKED),
-                   "--print-timeout", f"{max(1, int(seconds))}s"]
+        command = self._confined(
+            self.program(), "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
+            "--model", model, "--settings", json.dumps(LOCKED), "--print-timeout", f"{max(1, int(seconds))}s")
         with tempfile.TemporaryDirectory(prefix="crucible-task-") as empty:
             try:
                 child = subprocess.Popen(command, cwd=empty, env=self._child_env(), text=True, start_new_session=True,
@@ -265,9 +340,13 @@ class GooglePlan(PlanRecord):
             raise self._too_slow(fair)
         if result.get("status") != "SUCCESS" or not (result.get("response") or "").strip():
             raise self._refused(f"{result.get('error') or ''}\n{err}")
-        if denied := result.get("denied_actions"):
-            log.warning("%s asked for tools it isn't given: %s", model, denied)
-        return result
+        if _INCOMPLETE.fullmatch(result["response"]):
+            raise PlanUnavailable("the Google AI plan's program cut the request short")
+        tools = _tools(out)
+        if used := [name for name, state in tools if state == "DONE"]:
+            log.error("%s used tools though every one is refused: %s", model, used)
+            raise PlanUnavailable("the Google AI plan's program used tools it isn't given")
+        return {**result, "tools_refused": [name for name, _ in tools]}
 
     def _too_slow(self, fair: bool) -> PlanUnavailable:
         # With the quota used up the program waits for it to come back, so
@@ -286,11 +365,14 @@ class GooglePlan(PlanRecord):
             done = self._run("conversations", "clean", "--yes", found[1], capture_output=True)
         except PlanUnavailable:
             done = None
-        if done is None or done.returncode:
+        # Its transcript, with the whole request in it, survives that.
+        transcript = os.path.join(self.home, ".gemini", "antigravity-cli", "brain", found[1])
+        shutil.rmtree(transcript, ignore_errors=True)
+        if done is None or done.returncode or os.path.exists(transcript):
             log.warning("The Antigravity CLI kept its copy of a conversation, in %s", self.home)
 
-    def _paused(self, reason: str) -> PlanUnavailable:
-        self._note(paused_until=self._clock() + PAUSE_AFTER_LIMIT, paused_for=reason)
+    def _paused(self, reason: str, until: Optional[float] = None) -> PlanUnavailable:
+        self._note(paused_until=until or self._clock() + PAUSE_AFTER_LIMIT, paused_for=reason)
         return PlanUnavailable(reason)
 
     def _refused(self, said: str) -> PlanUnavailable:
@@ -329,16 +411,27 @@ def _end(child: subprocess.Popen) -> None:
             pipe.close()
 
 
-def _result(out: str) -> dict[str, Any]:
-    """The last `result` event of the program's output, one JSON object a line."""
-    for line in reversed(out.splitlines()):
+def _events(out: str) -> Iterator[dict[str, Any]]:
+    """The program's output, one JSON object a line."""
+    for line in out.splitlines():
         try:
             event = json.loads(line)
         except ValueError:
             continue
-        if isinstance(event, dict) and event.get("event") == "result":
-            return event.get("result") or {}
-    return {}
+        if isinstance(event, dict):
+            yield event
+
+
+def _tools(out: str) -> list[tuple[str, str]]:
+    """The tools a run asked for, and how each ended: (name, state)."""
+    steps = (event.get("step_update") or {} for event in _events(out))
+    return [(s.get("tool_name") or "?", s["state"]) for s in steps
+            if s.get("step_type") in ("tool", "subagent") and s.get("state") not in (None, "ACTIVE")]
+
+
+def _result(out: str) -> dict[str, Any]:
+    results = [event.get("result") or {} for event in _events(out) if event.get("event") == "result"]
+    return results[-1] if results else {}
 
 
 def slug(model_id: str, effort: str) -> str:
@@ -392,7 +485,7 @@ def plan_first(made: type) -> type:
                 refused = str(reason)
             else:
                 note = {PAID_BY: GOOGLE_PLAN}
-                if result.get("denied_actions"):
+                if result["tools_refused"]:
                     note[REMARK] = "tried to use tools, which it isn't given on the Google AI plan: it answered without them."
                 yield ChatGenerationChunk(message=AIMessageChunk(
                     content=result["response"].strip("\n"), usage_metadata=_usage(result.get("usage") or {}),
