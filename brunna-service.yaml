@@ -42,6 +42,14 @@ data:
   what: "the ChatGPT sign-in, when OpenAI answers use a ChatGPT plan"
   backup: false
   why: "its tokens change every hour; sign in again with `crucible chatgpt login`"
+- path: google-plan.json
+  what: "whether Gemini answers use a Google AI plan, and the state it is in"
+  backup: false
+  why: "written again by `crucible antigravity login`"
+- path: google-plan-home
+  what: "the home folder of Google's Antigravity CLI, with its sign-in, when Gemini answers use a Google AI plan"
+  backup: false
+  why: "sign in again with `crucible antigravity login`"
 - path: chroma_db
   what: "the search index of uploaded files"
   backup: false

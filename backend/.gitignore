@@ -15,6 +15,10 @@ wheels/
 # ChatGPT sign-in (llm/chatgpt_plan.py): the file, its lock, one being written
 .chatgpt-plan-*
 chatgpt-plan.json*
+# Google AI plan (llm/google_plan.py): what is known of it, and the CLI's home folder with its sign-in
+.google-plan-*
+google-plan.json*
+google-plan-home/
 
 # SQLite database (local state, can be large)
 checkpoints.sqlite

@@ -29,6 +29,12 @@ export interface UsageSummary {
   unpriced: number;
 }
 
+/** The subscriptions that can pay for an answer (backend llm/plans.py). */
+const PLAN_NAMES = {
+  chatgpt_plan: "ChatGPT plan",
+  google_plan: "Google AI plan",
+} as const;
+
 export interface ReplyMetrics {
   ttft_ms: number | null;
   total_ms: number | null;
@@ -39,8 +45,8 @@ export interface ReplyMetrics {
   /** Web searches the provider bills the reply for (included in cost_usd where priced); absent in older payloads. */
   web_searches?: number;
   cost_usd: number | null;
-  /** Set when the person's ChatGPT plan paid (cost_usd is then 0). */
-  paid_by?: "chatgpt_plan";
+  /** Set when a subscription of the person's paid (cost_usd is then 0). */
+  paid_by?: keyof typeof PLAN_NAMES;
   /** What the API key would have been billed for an answer the plan paid. */
   api_price_usd?: number | null;
   /** The other calls made for this reply; null (or absent, older payloads) for none. */
@@ -84,7 +90,7 @@ function tokens(m: ReplyMetrics): string {
 }
 
 function cost(m: ReplyMetrics | TurnMetrics): string {
-  if (m.paid_by) return "ChatGPT plan";
+  if (m.paid_by) return PLAN_NAMES[m.paid_by];
   const unpriced = "unpriced" in m ? m.unpriced : 0;
   if (unpriced && m.cost_usd !== null)
     return `${formatCost(m.cost_usd)} + ${unpriced} price unknown`;
@@ -175,7 +181,7 @@ export function metricsBreakdown(m: ReplyMetrics | TurnMetrics): string[] {
         ? ` ($${m.api_price_usd.toFixed(6)} at API prices)`
         : "";
       lines.push(
-        `Cost: none, it counts toward your ChatGPT plan's usage${worth}`,
+        `Cost: none, it counts toward your ${PLAN_NAMES[m.paid_by]}'s usage${worth}`,
       );
     } else if (turn && m.unpriced) {
       lines.push(

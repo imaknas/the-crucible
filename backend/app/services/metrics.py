@@ -41,7 +41,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.runnables.config import merge_configs
 
 from app.catalog.prices import ModelPrice, PriceBook, load_prices
-from app.llm.chatgpt_plan import PLAN, paid_by_plan
+from app.llm.plans import PLAN_NAMES, paid_by_plan
 from app.llm.providers import billed_searches
 from app.services.caller import current_caller, current_caller_session, current_caller_source
 from app.services.message_format import message_model
@@ -310,7 +310,7 @@ def message_metrics(
         model = served if isinstance(served, str) and book.resolve(served) else message_model(msg)
         if model:
             cost = book.cost(model, usage, searches)
-    on_plan = paid_by_plan(msg)
+    plan = paid_by_plan(msg)
     return {
         "ttft_ms": _int(timing.get("ttft_ms")),
         "total_ms": _int(timing.get("total_ms")),
@@ -319,8 +319,8 @@ def message_metrics(
         "reasoning_tokens": _int((usage.get("output_token_details") or {}).get("reasoning")),
         "cached_input_tokens": _int((usage.get("input_token_details") or {}).get("cache_read")),
         "web_searches": searches,
-        "cost_usd": 0.0 if on_plan else cost,
-        **({"paid_by": PLAN, "api_price_usd": cost} if on_plan else {}),
+        "cost_usd": 0.0 if plan else cost,
+        **({"paid_by": plan, "api_price_usd": cost} if plan else {}),
         "helpers": usage_summary(helper_calls or [], day=day, prices=prices) if isinstance(helper_calls, list) else None,
     }
 
@@ -418,7 +418,7 @@ def describe(metrics: Optional[Metrics]) -> str:
         if "answers" in metrics and unpriced and metrics.get("cost_usd") is not None:
             parts.append(f"{format_cost(metrics['cost_usd'])} + {unpriced} price unknown")
         else:
-            parts.append("ChatGPT plan" if metrics.get("paid_by") == PLAN else format_cost(metrics.get("cost_usd")))
+            parts.append(PLAN_NAMES.get(metrics.get("paid_by")) or format_cost(metrics.get("cost_usd")))
     helpers = metrics.get("helpers")
     if helpers:
         # A reply's own numbers leave its helper calls out; a total has them in.

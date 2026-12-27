@@ -50,6 +50,16 @@ describe("formatMetrics", () => {
     expect(formatMetrics(null)).toBe("");
   });
 
+  it("names the Google AI plan when that paid", () => {
+    const onPlan = {
+      ...one,
+      cost_usd: 0,
+      paid_by: "google_plan" as const,
+      api_price_usd: 0.5,
+    };
+    expect(formatMetrics(onPlan)).toMatch(/Google AI plan/);
+  });
+
   it("says when the ChatGPT plan paid, and what that was worth", () => {
     const onPlan = {
       ...one,

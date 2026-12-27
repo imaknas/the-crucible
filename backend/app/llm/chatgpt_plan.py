@@ -21,15 +21,13 @@ llm/chatgpt_login.py."""
 
 import json
 import logging
-import os
-import tempfile
 import time
-from contextlib import contextmanager
 from typing import Any, Callable, Iterator, Mapping, Optional
 
 import httpx
 
 from app.core.storage import current_storage, has_storage
+from app.llm.plans import CHATGPT_PLAN, PAID_BY, REFUSED, PlanRecord, PlanUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -44,17 +42,9 @@ PAUSE_AFTER_LIMIT = 1800.0  # the limit's error doesn't say when it resets
 # other clients; the docs don't mention it).
 LARGEST_BODY = 1_000_000
 
-PAID_BY = "crucible_paid_by"
-PLAN = "chatgpt_plan"
-REFUSED = "crucible_plan_refused"
-
 # The refresh token can't be used again: only signing in helps.
 _ENDED = {"invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
           "refresh_token_invalidated", "refresh_token_reused"}
-
-
-class PlanUnavailable(Exception):
-    """The plan can't write this answer; the message says why, to a person."""
 
 
 def _error_code(response: httpx.Response) -> str:
@@ -65,50 +55,19 @@ def _error_code(response: httpx.Response) -> str:
     return str((error.get("code") or error.get("type") or "") if isinstance(error, dict) else error or "")
 
 
-class PlanAccount:
-    """The sign-in stored at ``path``. Several processes share it (the web
-    server, the CLI, an MCP server per agent session), and OpenAI ends a
-    sign-in whose refresh token is used twice: so tokens are renewed under a
-    lock on the file, by whichever process comes first, and every use reads
-    the file again."""
+class PlanAccount(PlanRecord):
+    """The sign-in stored at ``path``. OpenAI ends a sign-in whose refresh
+    token is used twice, so tokens are renewed under the record's lock, by
+    whichever process comes first."""
 
     def __init__(self, path: str, issuer: str = ISSUER, api: str = RESOURCE, clock: Callable[[], float] = time.time):
-        self.path = path
+        super().__init__(path)
         self.issuer, self.api = issuer, api
         self._clock = clock
 
     def oauth(self, action: str, **form: str) -> httpx.Response:
         """POST to OpenAI's ``token`` or ``revoke`` endpoint."""
         return httpx.post(f"{self.issuer}/api/accounts/oauth/{action}", timeout=30, data=form)
-
-    def read(self) -> dict[str, Any]:
-        try:
-            with open(self.path, encoding="utf-8") as f:
-                return json.load(f)
-        except FileNotFoundError:
-            return {}
-
-    @contextmanager
-    def change(self) -> Iterator[dict[str, Any]]:
-        """The stored record, to change in place: written back whole (mode
-        600, replaced in one step) while no other process can. Also when the
-        block raises, so tokens that were just renewed are never lost."""
-        import fcntl  # not on Windows, where the app runs without a plan
-
-        folder = os.path.dirname(self.path)
-        os.makedirs(folder, exist_ok=True)
-        with open(os.open(self.path + ".lock", os.O_CREAT | os.O_RDWR, 0o600), "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            record = self.read()
-            before = json.dumps(record, sort_keys=True)
-            try:
-                yield record
-            finally:
-                if json.dumps(record, sort_keys=True) != before:
-                    fd, name = tempfile.mkstemp(dir=folder, prefix=".chatgpt-plan-")  # mkstemp's mode is 600
-                    with open(fd, "w", encoding="utf-8") as f:
-                        json.dump(record, f, indent=1)
-                    os.replace(name, self.path)
 
     @property
     def in_use(self) -> bool:
@@ -232,21 +191,6 @@ def plan_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {**payload, "input": items, "store": False, "stream": True}
 
 
-def paid_by_plan(message: Any) -> bool:
-    return _note(message).get(PAID_BY) == PLAN
-
-
-def plan_refusal(message: Any) -> Optional[str]:
-    """Why a reply was billed to the API key though a plan is signed in."""
-    return _note(message).get(REFUSED)
-
-
-def _note(message: Any) -> Mapping[str, Any]:
-    # LangChain keeps a response's own `metadata` on the message.
-    note = (getattr(message, "response_metadata", None) or {}).get("metadata")
-    return note if isinstance(note, dict) else {}
-
-
 class PlanFirst:
     """An OpenAI client whose streamed Responses calls are asked on
     ``account``'s plan first, then of ``client``. Everything else is
@@ -324,7 +268,7 @@ class _Stream:
                     else:
                         ready = [event]
                     for e in ready:
-                        yield _noted(e, {PAID_BY: PLAN})
+                        yield _noted(e, {PAID_BY: CHATGPT_PLAN})
         except openai.APIStatusError as error:
             if held is None:
                 raise

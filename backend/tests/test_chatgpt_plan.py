@@ -23,7 +23,8 @@ from app.cli import app as cli_app
 from app.core.storage import current_storage
 from app.llm import chatgpt_login
 from app.llm.chatgpt_login import SignIn, SignInFailed
-from app.llm.chatgpt_plan import LARGEST_BODY, PLAN, PLAN_SCOPE, PlanAccount, current_plan, paid_by_plan, plan_refusal
+from app.llm.chatgpt_plan import LARGEST_BODY, PLAN_SCOPE, PlanAccount, current_plan
+from app.llm.plans import CHATGPT_PLAN, paid_by_plan, plan_refusal
 from app.llm.providers import CallTimeout, OpenAIProvider
 from app.services import reconcile, spend
 from app.services.metrics import describe, message_metrics
@@ -420,7 +421,7 @@ def test_a_plan_paid_answer_costs_nothing_and_says_what_it_was_worth(openai, acc
     message = AIMessage(content=reply.content, name=MODEL, usage_metadata=reply.usage_metadata,
                         response_metadata=json.loads(json.dumps(reply.response_metadata)))
     m = message_metrics(message, day="2026-12-27")
-    assert m["cost_usd"] == 0 and m["paid_by"] == PLAN and m["api_price_usd"] > 0
+    assert m["cost_usd"] == 0 and m["paid_by"] == CHATGPT_PLAN and m["api_price_usd"] > 0
     assert "ChatGPT plan" in describe(m)
 
 
@@ -466,4 +467,4 @@ def test_a_turn_records_who_paid_and_tells_the_caller_when_it_was_the_api_key(op
         assert answer["metrics"]["cost_usd"] > 0
     else:
         assert "billed to the OpenAI API key" not in said
-        assert answer["metrics"]["paid_by"] == PLAN and call["plan_value_usd"] > 0
+        assert answer["metrics"]["paid_by"] == CHATGPT_PLAN and call["plan_value_usd"] > 0

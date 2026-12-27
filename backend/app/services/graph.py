@@ -12,12 +12,12 @@ from langgraph.graph import StateGraph, END
 from app.core.schema import CrucibleState, is_summary_message, summary_message
 # Re-exported: the eval harness and tests read the marker from here.
 from app.core.schema import SUMMARY_MARKER as SUMMARY_MARKER
-from app.registry import MODEL_REGISTRY, display_name
+from app.registry import MODEL_REGISTRY, display_name, provider_label
 from langchain_core.runnables import RunnableConfig
 
 from app.utils.helpers import extract_text
 from app.services import rag as rag_service
-from app.llm.chatgpt_plan import plan_refusal
+from app.llm.plans import plan_refusal, plan_remark
 from app.llm import model_factory_from
 from app.llm.providers import REQUEST_NOTES_HEADER, unstreamed
 from app.services.documents import document_thread, documents_for_run
@@ -744,7 +744,9 @@ def drafting_node(state: CrucibleState, config: RunnableConfig):
     if effort_choice and not effort_level:
         cut.append(effort_notice(active_peer, effort_choice, effort_levels))
     if refused := plan_refusal(response):
-        cut.append(f"{display_name(active_peer)} was billed to the OpenAI API key: {refused}.")
+        cut.append(f"{display_name(active_peer)} was billed to the {provider_label(active_peer)} API key: {refused}.")
+    if remark := plan_remark(response):
+        cut.append(f"{display_name(active_peer)} {remark}")
     if cut:
         update["notices"] = [*(state.get("notices") or []), *cut]
     return update

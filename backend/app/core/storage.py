@@ -93,6 +93,16 @@ class Storage:
         run pointed at a database of its own (an experiment) has none."""
         return os.path.join(os.path.dirname(os.path.abspath(self.db_path)), "chatgpt-plan.json")
 
+    @property
+    def google_plan_path(self) -> str:
+        """Whether Gemini answers use a Google AI plan (llm/google_plan.py)."""
+        return os.path.join(os.path.dirname(os.path.abspath(self.db_path)), "google-plan.json")
+
+    @property
+    def google_plan_home(self) -> str:
+        """The home folder Google's CLI runs in: its sign-in and sessions."""
+        return os.path.join(os.path.dirname(os.path.abspath(self.db_path)), "google-plan-home")
+
     def under(self, root: str) -> "Storage":
         """Every location inside ``root`` (a scratch area for a run)."""
         return replace(

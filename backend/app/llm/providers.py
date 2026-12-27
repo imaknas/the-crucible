@@ -21,6 +21,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import Runnable
 
 from app.llm.chatgpt_plan import PlanAccount, PlanFirst, current_plan
+from app.llm.google_plan import GooglePlan, current_google_plan, plan_first
 from app.llm.gemini_background import BackgroundInteractions
 from app.llm.recovery import DEFAULT_RECOVERY, RecoveringClient, Recovery
 
@@ -456,6 +457,9 @@ def _probing_transport():
     return ProbingTransport
 
 
+_plan_first_google = functools.lru_cache(maxsize=2)(plan_first)
+
+
 def _offered_long_output(model_id: str) -> Optional[int]:
     from app.registry import MODEL_REGISTRY
 
@@ -476,21 +480,28 @@ class GoogleProvider:
 
     def __init__(self, timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE,
                  recovery: Recovery = DEFAULT_RECOVERY,
-                 long_output: Callable[[str], Optional[int]] = _offered_long_output):
+                 long_output: Callable[[str], Optional[int]] = _offered_long_output,
+                 plan: Callable[[], Optional[GooglePlan]] = current_google_plan):
         self.timeout = timeout
         self.keep_alive = keep_alive
         self.recovery = recovery
         self.long_output = long_output
+        # The Google AI plan that writes answers before the API key does.
+        self.plan = plan
 
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
         # A deadline for the whole call (google-genai also sends it to the
         # server as X-Server-Timeout).
         probes = {} if _behind_proxy() else {
             "client_args": {"transport": _probing_transport()(self.keep_alive.socket_options())}}
-        made = _chat_google()
+        made, options = _chat_google(), {}
         if effort in BACKGROUND_EFFORTS and (limit := self.long_output(model_id)):
-            made = functools.partial(_long_chat_google(), streamed_output_tokens=limit, recovery=self.recovery)
-        return made(model=model_id, timeout=self.timeout.read, **probes, **_key("google_api_key", api_key),
+            made, options = _long_chat_google(), {"streamed_output_tokens": limit, "recovery": self.recovery}
+        # Antigravity names a model with its effort, so one asked at no
+        # particular effort has no name there.
+        if effort and (plan := self.plan()):
+            made, options = _plan_first_google(made), {**options, "plan": plan, "plan_effort": effort}
+        return made(model=model_id, **options, timeout=self.timeout.read, **probes, **_key("google_api_key", api_key),
                     **_effort(effort))
 
     def with_web_search(self, llm: Any) -> Runnable:

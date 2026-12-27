@@ -45,6 +45,8 @@ debates_app = typer.Typer(help="List, read, continue, redirect or delete debates
 app.add_typer(debates_app, name="debates")
 chatgpt_app = typer.Typer(help="Let OpenAI answers use your ChatGPT plan instead of the API key.", no_args_is_help=True)
 app.add_typer(chatgpt_app, name="chatgpt")
+antigravity_app = typer.Typer(help="Let Gemini answers use your Google AI plan, through Google's Antigravity CLI.", no_args_is_help=True)
+app.add_typer(antigravity_app, name="antigravity")
 cases_app = typer.Typer(help="Save a turn as a case, list, read or delete cases (replay one with `replay`).",
                         no_args_is_help=True)
 app.add_typer(cases_app, name="cases")
@@ -2282,7 +2284,7 @@ def spend(
     for r in rows:
         cost = f"${r['cost_usd']:,.4f}" + (f" + {r['unpriced']} unpriced" if r["unpriced"] else "")
         if r["plan_calls"]:
-            cost += f" + {r['plan_calls']} on the ChatGPT plan (${r['plan_value_usd']:,.2f} at API prices)"
+            cost += f" + {r['plan_calls']} on a subscription (${r['plan_value_usd']:,.2f} at API prices)"
         label = r["key"] or "(unknown)"
         if by == "session":
             label = f"{r['caller'] or '(unknown)'} · {r['key'] or 'session unknown'}"
@@ -2495,7 +2497,7 @@ def chatgpt_off(format_output: str = _opt_format()):
 
 
 def _chatgpt_turn(on: bool, as_json: bool) -> None:
-    from app.llm.chatgpt_plan import PlanUnavailable
+    from app.llm.plans import PlanUnavailable
 
     try:
         _plan_account().turn(on)
@@ -2552,6 +2554,105 @@ def _chatgpt_status(as_json: bool) -> None:
             console.print("Not on the plan, so billed to the API key: " + escape(", ".join(status["not_on_plan"])))
         console.print(f"Manage usage: {USAGE_PAGE}")
     if status["state"] == "ended":
+        raise typer.Exit(1)
+
+
+# ─── ANTIGRAVITY Commands ───────────────────────────────────────
+
+
+def _google_plan():
+    from app.llm.google_plan import GooglePlan
+
+    storage = current_storage()
+    return GooglePlan(storage.google_plan_path, storage.google_plan_home)
+
+
+@antigravity_app.command("login")
+def antigravity_login():
+    """Sign in to Google's Antigravity CLI for The Crucible. Answers use the plan once `crucible antigravity on` says so."""
+    from app.llm.plans import PlanUnavailable
+
+    typer.echo("Signing in through Google's own CLI, in a home folder of The Crucible's own.\n"
+               "Google may use what is sent on a personal plan to improve its products: turn that off in "
+               "Antigravity's settings before turning this on.\n", err=True)
+    try:
+        _google_plan().sign_in()
+    except PlanUnavailable as e:
+        _fail(str(e), False)
+    _antigravity_status(False)
+
+
+@antigravity_app.command("on")
+def antigravity_on(format_output: str = _opt_format()):
+    """Let Gemini answers use the plan. One it can't write is asked at the API key, and says so."""
+    _antigravity_turn(True, _check_format(format_output))
+
+
+@antigravity_app.command("off")
+def antigravity_off(format_output: str = _opt_format()):
+    """Bill Gemini answers to the API key again, staying signed in."""
+    _antigravity_turn(False, _check_format(format_output))
+
+
+def _antigravity_turn(on: bool, as_json: bool) -> None:
+    from app.llm.plans import PlanUnavailable
+
+    try:
+        _google_plan().turn(on)
+    except PlanUnavailable as e:
+        _fail(f"{e} (crucible antigravity login)", as_json)
+    _antigravity_status(as_json)
+
+
+@antigravity_app.command("logout")
+def antigravity_logout(format_output: str = _opt_format()):
+    """Sign out: Gemini answers go back to the API key."""
+    from app.llm.plans import PlanUnavailable
+
+    as_json = _check_format(format_output)
+    try:
+        _google_plan().sign_out()
+    except PlanUnavailable as e:
+        _fail(str(e), as_json)
+    _antigravity_status(as_json)
+
+
+@antigravity_app.command("status")
+def antigravity_status(format_output: str = _opt_format()):
+    """Whether a Google AI plan is in use, and for which models. Exits 1 when the sign-in has ended or Google suspended it."""
+    _antigravity_status(_check_format(format_output))
+
+
+_ANTIGRAVITY_STATES = {
+    "signed out": "Not signed in to Antigravity: Gemini answers are billed to the API key.",
+    "ended": "[red]The Google sign-in has ended[/red]: Gemini answers are billed to the API key. "
+             "Sign in again with: crucible antigravity login",
+    "suspended": "[red]Google has suspended this account's use of Antigravity[/red]: Gemini answers are billed to the "
+                 "API key. Appeal with Google, then sign in again with: crucible antigravity login",
+    "off": "Signed in to Antigravity, but Gemini answers are still billed to the API key. "
+           "Use the plan with: crucible antigravity on",
+    "paused": "[yellow]The plan's usage limit was reached, or it gave no answer in time[/yellow]: Gemini answers are "
+              "billed to the API key for now.",
+    "in use": "[green]You're using your Google AI plan[/green] for questions that stand on their own, at a chosen "
+              "reasoning effort. Conversations that go on, web search and helper calls stay on the API key.",
+}
+
+
+def _antigravity_status(as_json: bool) -> None:
+    from rich.markup import escape
+
+    from app.llm.google_plan import USAGE_HELP
+
+    status = _google_plan().status()
+    if as_json:
+        _emit_json(status)
+    else:
+        console.print(_ANTIGRAVITY_STATES[status["state"]])
+        if status["state"] not in ("signed out", "ended", "suspended"):
+            models = [m for m in status["models"] or [] if m.startswith("gemini")]
+            console.print("Models: " + (escape(", ".join(models)) or "unknown"))
+            console.print(f"About its usage limits: {USAGE_HELP}")
+    if status["state"] in ("ended", "suspended"):
         raise typer.Exit(1)
 
 

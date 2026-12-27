@@ -523,6 +523,11 @@ def family_of(model: str | None) -> Optional[str]:
     return None
 
 
+def provider_label(model: str | None) -> str:
+    """The name of a model's provider ("OpenAI"), for a person to read."""
+    return FAMILY_META.get(family_of(model) or "", {}).get("label", "provider's")
+
+
 def display_name(model_id: str | None) -> str:
     """
     Human-facing label for a model ID.

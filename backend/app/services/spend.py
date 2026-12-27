@@ -42,7 +42,7 @@ def _stored(entry: Mapping[str, Any], day: Optional[str], kind: str, caller: Opt
 async def recorded_calls(graph_app) -> List[Dict[str, Any]]:
     """Every priced model call the database records: {caller, session, model, day,
     kind, cost_usd (None: no known price), unpriced, input_tokens,
-    output_tokens, on_plan (written on the ChatGPT plan, so cost_usd is 0),
+    output_tokens, on_plan (written on a subscription, llm/plans.py, so cost_usd is 0),
     plan_value_usd (what the API key would have been billed for it)}."""
     from app.services.tree import load_thread_states
 
@@ -86,7 +86,7 @@ def spend(calls: Iterable[Mapping[str, Any]], by: str = "caller", since: Optiona
           renames: Optional[Mapping[str, str]] = None) -> List[Dict[str, Any]]:
     """The calls summed per ``by`` (caller, session, model or day), most spent first:
     [{key, calls, cost_usd, unpriced, input_tokens, output_tokens, sources}],
-    with ``plan_calls`` and ``plan_value_usd`` for those the ChatGPT plan paid,
+    with ``plan_calls`` and ``plan_value_usd`` for those a subscription paid,
     ``sources`` saying where the callers came from (platform, configured,
     web; None for unknown).
     ``since`` (YYYY-MM-DD) leaves out calls made before that day;
