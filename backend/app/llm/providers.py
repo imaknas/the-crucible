@@ -21,8 +21,10 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import Runnable
 
 from app.llm.chatgpt_plan import PlanAccount, PlanFirst, current_plan
-from app.llm.google_plan import GooglePlan, current_google_plan, plan_first
+from app.llm.google_plan import GooglePlan, current_google_plan
+from app.llm.grok_plan import GrokPlan, current_grok_plan
 from app.llm.gemini_background import BackgroundInteractions
+from app.llm.program_plan import plan_first
 from app.llm.recovery import DEFAULT_RECOVERY, RecoveringClient, Recovery
 
 
@@ -457,7 +459,7 @@ def _probing_transport():
     return ProbingTransport
 
 
-_plan_first_google = functools.lru_cache(maxsize=2)(plan_first)
+_plan_first = functools.lru_cache(maxsize=4)(plan_first)
 
 
 def _offered_long_output(model_id: str) -> Optional[int]:
@@ -500,7 +502,7 @@ class GoogleProvider:
         # Antigravity names a model with its effort, so one asked at no
         # particular effort has no name there.
         if effort and (plan := self.plan()):
-            made, options = _plan_first_google(made), {**options, "plan": plan, "plan_effort": effort}
+            made, options = _plan_first(made), {**options, "plan": plan, "plan_model": model_id, "plan_effort": effort}
         return made(model=model_id, **options, timeout=self.timeout.read, **probes, **_key("google_api_key", api_key),
                     **_effort(effort))
 
@@ -562,9 +564,12 @@ class XAIProvider:
 
     def __init__(self, catalog: Optional[Callable[[], Mapping[str, Any]]] = None,
                  timeout: CallTimeout = DEFAULT_CALL_TIMEOUT, keep_alive: KeepAlive = DEFAULT_KEEP_ALIVE,
-                 recovery: Recovery = DEFAULT_RECOVERY):
+                 recovery: Recovery = DEFAULT_RECOVERY,
+                 plan: Callable[[], Optional[GrokPlan]] = current_grok_plan):
         # What the catalog knows about each model; the committed catalog by default.
         self._catalog = catalog
+        # The X subscription that writes answers before the API key does.
+        self.plan = plan
         self.timeout = timeout
         self.keep_alive = keep_alive
         self.recovery = recovery
@@ -594,8 +599,12 @@ class XAIProvider:
     def create(self, model_id: str, api_key: Optional[str] = None, effort: Optional[str] = None) -> BaseChatModel:
         entry = self._entry(model_id)
         responses_only = bool(entry and entry.capabilities.get("api") == "responses")
-        llm = _caching_chat_xai()(
+        made, options = _caching_chat_xai(), {}
+        if effort and (plan := self.plan()):
+            made, options = _plan_first(made), {"plan": plan, "plan_model": model_id, "plan_effort": effort}
+        llm = made(
             model=model_id,
+            **options,
             timeout=self.timeout.httpx(),
             stream_chunk_timeout=None,
             **self._http_clients(),

@@ -50,6 +50,14 @@ data:
   what: "the home folder of Google's Antigravity CLI, with its sign-in, when Gemini answers use a Google AI plan"
   backup: false
   why: "sign in again with `crucible antigravity login`"
+- path: grok-plan.json
+  what: "whether Grok answers use an X subscription, and the state it is in"
+  backup: false
+  why: "written again by `crucible grok login`"
+- path: grok-plan-home
+  what: "the home folder of xAI's Grok Build CLI, with its sign-in, when Grok answers use an X subscription"
+  backup: false
+  why: "sign in again with `crucible grok login`"
 - path: chroma_db
   what: "the search index of uploaded files"
   backup: false

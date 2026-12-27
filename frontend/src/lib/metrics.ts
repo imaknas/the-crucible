@@ -33,6 +33,7 @@ export interface UsageSummary {
 const PLAN_NAMES = {
   chatgpt_plan: "ChatGPT plan",
   google_plan: "Google AI plan",
+  grok_plan: "Grok plan",
 } as const;
 
 export interface ReplyMetrics {

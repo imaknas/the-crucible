@@ -47,6 +47,8 @@ chatgpt_app = typer.Typer(help="Let OpenAI answers use your ChatGPT plan instead
 app.add_typer(chatgpt_app, name="chatgpt")
 antigravity_app = typer.Typer(help="Let Gemini answers use your Google AI plan, through Google's Antigravity CLI.", no_args_is_help=True)
 app.add_typer(antigravity_app, name="antigravity")
+grok_app = typer.Typer(help="Let Grok answers use your X subscription, through xAI's Grok Build CLI.", no_args_is_help=True)
+app.add_typer(grok_app, name="grok")
 cases_app = typer.Typer(help="Save a turn as a case, list, read or delete cases (replay one with `replay`).",
                         no_args_is_help=True)
 app.add_typer(cases_app, name="cases")
@@ -2557,7 +2559,8 @@ def _chatgpt_status(as_json: bool) -> None:
         raise typer.Exit(1)
 
 
-# ─── ANTIGRAVITY Commands ───────────────────────────────────────
+# ─── ANTIGRAVITY and GROK Commands ──────────────────────────────
+# Plans whose answers the provider's own program writes (llm/program_plan.py).
 
 
 def _google_plan():
@@ -2567,99 +2570,153 @@ def _google_plan():
     return GooglePlan(storage.google_plan_path, storage.google_plan_home)
 
 
+def _grok_plan():
+    from app.llm.grok_plan import GrokPlan
+
+    storage = current_storage()
+    return GrokPlan(storage.grok_plan_path, storage.grok_plan_home)
+
+
+def _program_login(plan, before: str) -> None:
+    from app.llm.plans import PlanUnavailable
+
+    typer.echo(f"Signing in through {plan.VENDOR}'s own CLI, in a home folder of The Crucible's own.\n{before}\n", err=True)
+    try:
+        plan.sign_in()
+    except PlanUnavailable as e:
+        _fail(str(e), False)
+    _program_status(plan, False)
+
+
+def _program_turn(plan, on: bool, as_json: bool) -> None:
+    from app.llm.plans import PlanUnavailable
+
+    try:
+        plan.turn(on)
+    except PlanUnavailable as e:
+        _fail(f"{e} ({plan.COMMAND})", as_json)
+    _program_status(plan, as_json)
+
+
+def _program_logout(plan, as_json: bool) -> None:
+    from app.llm.plans import PlanUnavailable
+
+    try:
+        plan.sign_out()
+    except PlanUnavailable as e:
+        _fail(str(e), as_json)
+    _program_status(plan, as_json)
+
+
+def _program_status(plan, as_json: bool) -> None:
+    from datetime import datetime
+
+    from rich.markup import escape
+
+    status = plan.status()
+    state, answers, billed = status["state"], plan.ANSWERS, "are billed to the API key"
+    if as_json:
+        _emit_json(status)
+    else:
+        console.print({
+            "signed out": f"Not signed in to the {plan.CALLED}: {answers} answers {billed}.",
+            "ended": f"[red]The {plan.VENDOR} sign-in has ended[/red]: {answers} answers {billed}. "
+                     f"Sign in again with: {plan.COMMAND}",
+            "suspended": f"[red]{plan.VENDOR} has suspended this account's use of the {plan.CALLED}[/red]: {answers} "
+                         f"answers {billed}. Appeal with {plan.VENDOR}, then sign in again with: {plan.COMMAND}",
+            "off": f"Signed in to the {plan.CALLED}, but {answers} answers are still billed to the API key. "
+                   f"Use the plan with: {plan.COMMAND.removesuffix('login')}on",
+            "paused": f"[yellow]The plan's usage limit was reached, or it gave no answer in time[/yellow]: {answers} "
+                      f"answers {billed} for now.",
+            "in use": f"[green]You're using your {plan.name}[/green] for questions that stand on their own, at a chosen "
+                      "reasoning effort. Conversations that go on, web search and helper calls stay on the API key.",
+        }[state])
+        if state not in ("signed out", "ended", "suspended"):
+            models = [m for m in status["models"] or [] if m.startswith(answers.lower())]
+            console.print("Models: " + (escape(", ".join(models)) or "unknown"))
+            if "efforts" in status:
+                console.print("Reasoning efforts: " + ", ".join(status["efforts"]) + " (others stay on the API key)")
+            for window in status["remaining"]:
+                resets = f", resets {datetime.fromtimestamp(window['resets']):%a %H:%M}" if window["resets"] else ""
+                name = "this week" if window["window"] == "weekly" else f"in the {window['window']} window"
+                console.print(f"Left {name}: {window['left']:.0%}{resets}")
+            console.print(f"About its usage limits: {plan.USAGE_PAGE}")
+    if state in ("ended", "suspended"):
+        raise typer.Exit(1)
+
+
 @antigravity_app.command("login")
 def antigravity_login():
     """Sign in to Google's Antigravity CLI for The Crucible. Answers use the plan once `crucible antigravity on` says so."""
-    from app.llm.plans import PlanUnavailable
-
-    typer.echo("Signing in through Google's own CLI, in a home folder of The Crucible's own.\n"
-               "Google may use what is sent on a personal plan to improve its products: turn that off in "
-               "Antigravity's settings before turning this on.\n", err=True)
-    try:
-        _google_plan().sign_in()
-    except PlanUnavailable as e:
-        _fail(str(e), False)
-    _antigravity_status(False)
+    _program_login(_google_plan(), "Google may use what is sent on a personal plan to improve its products: turn that off in "
+                                   "Antigravity's settings before turning this on.")
 
 
 @antigravity_app.command("on")
 def antigravity_on(format_output: str = _opt_format()):
     """Let Gemini answers use the plan. One it can't write is asked at the API key, and says so."""
-    _antigravity_turn(True, _check_format(format_output))
+    _program_turn(_google_plan(), True, _check_format(format_output))
 
 
 @antigravity_app.command("off")
 def antigravity_off(format_output: str = _opt_format()):
     """Bill Gemini answers to the API key again, staying signed in."""
-    _antigravity_turn(False, _check_format(format_output))
-
-
-def _antigravity_turn(on: bool, as_json: bool) -> None:
-    from app.llm.plans import PlanUnavailable
-
-    try:
-        _google_plan().turn(on)
-    except PlanUnavailable as e:
-        _fail(f"{e} (crucible antigravity login)", as_json)
-    _antigravity_status(as_json)
+    _program_turn(_google_plan(), False, _check_format(format_output))
 
 
 @antigravity_app.command("logout")
 def antigravity_logout(format_output: str = _opt_format()):
     """Sign out: Gemini answers go back to the API key."""
-    from app.llm.plans import PlanUnavailable
-
-    as_json = _check_format(format_output)
-    try:
-        _google_plan().sign_out()
-    except PlanUnavailable as e:
-        _fail(str(e), as_json)
-    _antigravity_status(as_json)
+    _program_logout(_google_plan(), _check_format(format_output))
 
 
 @antigravity_app.command("status")
 def antigravity_status(format_output: str = _opt_format()):
     """Whether a Google AI plan is in use, and for which models. Exits 1 when the sign-in has ended or Google suspended it."""
-    _antigravity_status(_check_format(format_output))
+    _program_status(_google_plan(), _check_format(format_output))
 
 
-_ANTIGRAVITY_STATES = {
-    "signed out": "Not signed in to Antigravity: Gemini answers are billed to the API key.",
-    "ended": "[red]The Google sign-in has ended[/red]: Gemini answers are billed to the API key. "
-             "Sign in again with: crucible antigravity login",
-    "suspended": "[red]Google has suspended this account's use of Antigravity[/red]: Gemini answers are billed to the "
-                 "API key. Appeal with Google, then sign in again with: crucible antigravity login",
-    "off": "Signed in to Antigravity, but Gemini answers are still billed to the API key. "
-           "Use the plan with: crucible antigravity on",
-    "paused": "[yellow]The plan's usage limit was reached, or it gave no answer in time[/yellow]: Gemini answers are "
-              "billed to the API key for now.",
-    "in use": "[green]You're using your Google AI plan[/green] for questions that stand on their own, at a chosen "
-              "reasoning effort. Conversations that go on, web search and helper calls stay on the API key.",
-}
+@grok_app.command("login")
+def grok_login():
+    """Sign in to xAI's Grok Build CLI for The Crucible. Answers use the subscription once `crucible grok on` says so."""
+    _program_login(_grok_plan(), "Before turning this on: opt out of training under your account's data settings, and turn "
+                                 "Auto Top-up off (grok.com/dashboard/billing), or use beyond the plan's allowance costs money.")
 
 
-def _antigravity_status(as_json: bool) -> None:
-    from rich.markup import escape
+@grok_app.command("on")
+def grok_on(
+    effort: Optional[list[str]] = typer.Option(
+        None, "--effort", help="A reasoning effort the plan is asked for; repeat for more. Medium unless you say otherwise: "
+                               "xAI's Plus plan writes at medium whatever is asked, without saying so."),
+    format_output: str = _opt_format(),
+):
+    """Let Grok answers use the subscription. One it can't write is asked at the API key, and says so."""
+    as_json = _check_format(format_output)
+    plan = _grok_plan()
+    if effort:
+        try:
+            plan.ask_at(effort)
+        except ValueError as e:
+            _fail(str(e), as_json)
+    _program_turn(plan, True, as_json)
 
-    from datetime import datetime
 
-    from app.llm.google_plan import USAGE_HELP
+@grok_app.command("off")
+def grok_off(format_output: str = _opt_format()):
+    """Bill Grok answers to the API key again, staying signed in."""
+    _program_turn(_grok_plan(), False, _check_format(format_output))
 
-    status = _google_plan().status()
-    if as_json:
-        _emit_json(status)
-    else:
-        console.print(_ANTIGRAVITY_STATES[status["state"]])
-        if status["state"] not in ("signed out", "ended", "suspended"):
-            models = [m for m in status["models"] or [] if m.startswith("gemini")]
-            console.print("Models: " + (escape(", ".join(models)) or "unknown"))
-            for window in status["remaining"]:
-                resets = f", resets {datetime.fromtimestamp(window['resets']):%a %H:%M}" if window["resets"] else ""
-                name = "this week" if window["window"] == "weekly" else f"in the {window['window']} window"
-                console.print(f"Left {name}: {window['left']:.0%}{resets}")
-            console.print(f"About its usage limits: {USAGE_HELP}")
-    if status["state"] in ("ended", "suspended"):
-        raise typer.Exit(1)
+
+@grok_app.command("logout")
+def grok_logout(format_output: str = _opt_format()):
+    """Sign out: Grok answers go back to the API key."""
+    _program_logout(_grok_plan(), _check_format(format_output))
+
+
+@grok_app.command("status")
+def grok_status(format_output: str = _opt_format()):
+    """Whether an X subscription is in use, and for which models. Exits 1 when the sign-in has ended or xAI suspended it."""
+    _program_status(_grok_plan(), _check_format(format_output))
 
 
 # ─── CATALOG-SYNC Command ───────────────────────────────────────

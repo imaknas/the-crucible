@@ -16,8 +16,9 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from typer.testing import CliRunner
 
 from app.core.storage import current_storage
-from app.llm.google_plan import DEFAULT_WAIT, LARGEST_TASK, SANDBOX, TASK_END, GooglePlan, PlanWait, current_google_plan, whole_task
+from app.llm.google_plan import GooglePlan, current_google_plan
 from app.llm.plans import GOOGLE_PLAN, PlanUnavailable, paid_by_plan, plan_refusal, plan_remark
+from app.llm.program_plan import SANDBOX, TASK_END, PlanWait, whole_task
 from app.llm.providers import PROVIDERS, GoogleProvider
 from app.services import arena, spend
 
@@ -237,7 +238,7 @@ def test_every_tool_is_refused_by_a_hook_and_one_that_ran_spoils_the_answer(plan
 
 
 def test_a_request_the_program_would_cut_goes_to_the_api_key(plan, api):
-    assert "longer than" in plan_refusal(_streamed(plan, [HumanMessage("字" * (LARGEST_TASK // 3))]))
+    assert "longer than" in plan_refusal(_streamed(plan, [HumanMessage("字" * (GooglePlan.LARGEST_TASK // 3))]))
     assert _asked(plan) == []
     _does(plan, result={"response": "INCOMPLETE REQUEST.\n"})
     assert "cut the request short" in plan_refusal(_streamed(plan, [HumanMessage("Why?")]))
@@ -330,7 +331,7 @@ def test_the_wait_leaves_time_for_the_api_key(effort, longest_answer):
     from app.llm.effort import timeout_factor
     from app.services import debate
 
-    wait = DEFAULT_WAIT.at(effort)
+    wait = GooglePlan.WAIT.at(effort)
     needed = wait.finish + wait.grace + longest_answer
     assert needed < arena.BACKGROUND_ARENA_TIMEOUT_SECONDS
     assert needed < debate.MODEL_TIMEOUT_SECONDS * timeout_factor(effort)

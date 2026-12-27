@@ -19,6 +19,10 @@ chatgpt-plan.json*
 .google-plan-*
 google-plan.json*
 google-plan-home/
+# X subscription (llm/grok_plan.py): the same for xAI's CLI
+.grok-plan-*
+grok-plan.json*
+grok-plan-home/
 
 # SQLite database (local state, can be large)
 checkpoints.sqlite

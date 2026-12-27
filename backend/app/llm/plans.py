@@ -4,7 +4,7 @@ A plan is asked first and the provider's API key when the plan gives no
 answer, which the reply records: who paid (``PAID_BY``) or why the plan
 didn't (``REFUSED``), and anything else to know about it (``REMARK``); the turn
 reports the last two. OpenAI's is
-llm/chatgpt_plan.py, Google's llm/google_plan.py."""
+llm/chatgpt_plan.py, Google's llm/google_plan.py, xAI's llm/grok_plan.py."""
 
 import json
 import os
@@ -18,7 +18,8 @@ REMARK = "crucible_plan_remark"
 
 CHATGPT_PLAN = "chatgpt_plan"
 GOOGLE_PLAN = "google_plan"
-PLAN_NAMES = {CHATGPT_PLAN: "ChatGPT plan", GOOGLE_PLAN: "Google AI plan"}
+GROK_PLAN = "grok_plan"
+PLAN_NAMES = {CHATGPT_PLAN: "ChatGPT plan", GOOGLE_PLAN: "Google AI plan", GROK_PLAN: "Grok plan"}
 
 
 class PlanUnavailable(Exception):
