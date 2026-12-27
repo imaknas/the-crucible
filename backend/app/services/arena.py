@@ -48,7 +48,7 @@ from app.services.runs import (
 )
 from app.utils.helpers import extract_text
 
-# Overall budget for one arena turn someone waits on (longer at high effort:
+# Overall budget for one arena turn someone waits on (longer from medium effort:
 # effort.timeout_factor); models still running after it are cancelled, or
 # kept to finish (LateAnswers), and reported as timed out.
 ARENA_TIMEOUT_SECONDS = 300

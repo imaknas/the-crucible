@@ -18,8 +18,9 @@ EFFORT_CHOICES = ("low", "medium", "high", "max")
 LEVEL_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 CAPABILITY = "reasoning_effort"
 # A model asked to reason hard takes longer: the time limits on a debate
-# round, a synthesis and an arena turn grow by this much for high and max.
-HARD_CHOICES = ("high", "max")
+# round, a synthesis and an arena turn grow by this much from medium up (half
+# of Gemini 4 Carbon's medium answers took over 7 minutes, the longest 13).
+HARD_CHOICES = ("medium", "high", "max")
 HARD_TIMEOUT_FACTOR = 3
 
 

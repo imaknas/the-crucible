@@ -126,9 +126,9 @@ class PlanWait:
     grace: float = 20.0  # for the program to end by itself once `finish` is over
 
     def at(self, effort: str) -> "PlanWait":
-        """At an effort level: below high a debate round gets a third of the
+        """At an effort level: below medium a debate round gets a third of the
         time (effort.timeout_factor), so the plan does too."""
-        if effort in ("high", "xhigh", "max"):
+        if effort not in ("minimal", "low"):
             return self
         return replace(self, finish=self.finish / HARD_TIMEOUT_FACTOR, turn=self.turn / HARD_TIMEOUT_FACTOR)
 
@@ -330,6 +330,7 @@ class GooglePlan(PlanRecord):
             try:
                 out, err = child.communicate(request, timeout=seconds + self.wait.grace)
             except subprocess.TimeoutExpired as late:
+                _end(child)  # or it could write its copy again
                 self._forget(late.output or "")
                 raise self._too_slow(fair) from None
             finally:

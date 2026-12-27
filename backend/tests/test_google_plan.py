@@ -325,7 +325,7 @@ def test_an_answer_that_waited_too_long_for_its_turn_goes_to_the_api_key(plan, a
     assert _asked(plan) == []
 
 
-@pytest.mark.parametrize("effort, longest_answer", [("medium", 7 * 60), ("high", 20 * 60)])
+@pytest.mark.parametrize("effort, longest_answer", [("low", 7 * 60), ("medium", 20 * 60), ("high", 20 * 60)])
 def test_the_wait_leaves_time_for_the_api_key(effort, longest_answer):
     from app.llm.effort import timeout_factor
     from app.services import debate

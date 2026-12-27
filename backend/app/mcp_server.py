@@ -308,7 +308,7 @@ async def invoke_arena(
     cost_usd, unpriced}, or null.
     Some models take 10 to 30 minutes on a long review. Each has 45
     minutes when the call runs in the background; when a client waits on it,
-    5 (15 at high or max effort). A model past that is reported as timed out
+    5 (15 at medium effort or above). A model past that is reported as timed out
     but keeps running, and its reply is added to the turn (with its cost)
     when it arrives, up to an hour after the turn started: read it with
     get_thread_messages before asking again, which would be billed twice.

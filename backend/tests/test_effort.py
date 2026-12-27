@@ -56,8 +56,8 @@ def test_levels_come_from_the_catalog_and_unknown_is_not_none():
 
 
 def test_hard_choices_get_longer_time_limits():
-    assert timeout_factor(None) == timeout_factor("low") == timeout_factor("medium") == 1
-    assert timeout_factor("high") == timeout_factor("max") == 3
+    assert timeout_factor(None) == timeout_factor("low") == 1
+    assert timeout_factor("medium") == timeout_factor("high") == timeout_factor("max") == 3
     assert model_timeout(ContextSettings(reasoning_effort="max")) == 3 * MODEL_TIMEOUT_SECONDS
     assert model_timeout(ContextSettings()) == MODEL_TIMEOUT_SECONDS
 
