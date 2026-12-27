@@ -168,6 +168,15 @@ def test_the_request_follows_the_plans_rules(openai, account):
     assert body["reasoning"]["effort"] == "high" and body["tools"]
 
 
+def test_web_search_is_asked_for_by_the_name_the_plan_knows(openai, account):
+    provider = OpenAIProvider(plan=lambda: account)
+    _streamed(provider.with_web_search(_model(account)), "New?")
+    openai.refuses = (429, {"error": {"type": "usage_limit_reached"}})
+    _streamed(provider.with_web_search(_model(account)), "New?")
+    assert [(payer, body["tools"][0]["type"]) for payer, body in openai.responses] == [
+        ("plan", "web_search"), ("plan", "web_search"), ("api key", "web_search_preview")]
+
+
 def test_a_helper_call_which_does_not_stream_uses_the_api_key(openai, account):
     model = _model(account)
     assert not model._use_responses_api({"model": MODEL})

@@ -188,7 +188,11 @@ def plan_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     """The request as the plan's route takes it."""
     items = [{**item, "role": "developer"} if isinstance(item, dict) and item.get("role") == "system" else item
              for item in payload["input"]]
-    return {**payload, "input": items, "store": False, "stream": True}
+    made = {**payload, "input": items, "store": False, "stream": True}
+    if tools := payload.get("tools"):
+        # It takes OpenAI's current name of the search tool only.
+        made["tools"] = [{**tool, "type": "web_search"} if tool.get("type") == "web_search_preview" else tool for tool in tools]
+    return made
 
 
 class PlanFirst:
