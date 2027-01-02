@@ -124,9 +124,25 @@ def google(monkeypatch):
     server.shutdown()
 
 
+class Waited:
+    """A clock only the waiting moves, so that how many tries fit in it
+    doesn't depend on how busy the machine is."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
 def _model(effort="high", read=5.0, wait=2.0, search=False):
+    waited = Waited()
     provider = GoogleProvider(CallTimeout(read=read), KeepAlive(),
-                              Recovery(wait=wait, first_pause=0.01, longest_pause=0.02))
+                              Recovery(wait=wait, first_pause=0.01, longest_pause=0.02,
+                                       clock=waited.clock, sleep=waited.sleep))
     llm = provider.create(MODEL, "test-key", effort=effort)
     return provider.with_web_search(llm) if search else llm
 
